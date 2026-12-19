@@ -2,6 +2,7 @@
 #include "ffxi_map.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 
 #include <algorithm>
 #include <atomic>
@@ -187,6 +188,11 @@ int g_loaded_pal = -1;
 int g_loaded_slot = -1;
 char g_macro_label[32] = {};
 char g_macro_cmd[256] = {};
+bool g_macro_focus_editor = false;
+int g_macro_ed_cursor = 0;        // 0=Label, 1=Command, 2=Save, 3=Fire, 4=Clear
+int g_macro_request_kbd_focus = -1;
+bool g_macro_typing = false;
+bool g_macro_clear_active = false;
 
 // List panels state (Items / Magic / Abilities / Trusts)
 int g_abil_tab = 0;               // 0=Job Abilities, 1=Weapon Skills
@@ -398,6 +404,10 @@ void ActivateMenuItem(const ui_overlay::MainMenuItem& item) {
         } else if (p == Panel::Macros) {
             g_macro_set = ui_overlay::GetActiveSet();
             g_loaded_set = -1; // Force reload of editor buffers
+            g_macro_focus_editor = false;
+            g_macro_ed_cursor = 0;
+            g_macro_request_kbd_focus = -1;
+            g_macro_typing = false;
         } else if (p == Panel::Trusts) {
             g_trust_cursor = 0;
             g_trust_scroll = true;
@@ -1016,7 +1026,7 @@ void RenderMountsPanel() {
         const auto& m = mounts[i];
         const bool sel = (i == g_mount_cursor);
         ImGui::PushID(static_cast<int>(m.id));
-        if (ImGui::Selectable(m.name.c_str(), sel, 0, ImVec2(0.0f, 22.0f))) {
+        if (ImGui::Selectable(m.name.c_str(), sel, 0, ImVec2(390.0f, 22.0f))) {
             g_mount_cursor = i;
             ui_overlay::PushCommand("input /mount \"" + m.name + "\"");
             ui_overlay::ShowToastMsg("Calling mount: " + m.name, 2.0);
@@ -1029,11 +1039,15 @@ void RenderMountsPanel() {
         if (ImGui::IsItemHovered() && !m.desc.empty()) {
             ImGui::SetTooltip("%s", m.desc.c_str());
         }
+        ImGui::SameLine(406.0f);
+        if (ImGui::SmallButton("+Bar")) {
+            ui_overlay::QueueAssignAction("mount", m.name, "");
+        }
         ImGui::PopID();
     }
     if (count == 0) ImGui::TextDisabled("(no owned mounts found — click Refresh)");
     ImGui::EndChild();
-    ImGui::TextDisabled("A/Click: Call Mount | L/R: Page | B: Back");
+    ImGui::TextDisabled("A/Click: Call Mount | Y/+Bar: Macro | L/R: Page | B: Back");
 }
 
 void RenderGearSwapPanel() {
@@ -1310,7 +1324,12 @@ void RenderMacroPanel() {
     }
     ImGui::Separator();
 
+    const ImVec4 kFocusBorder(0.42f, 0.88f, 1.0f, 1.0f);
+    const ImVec4 kIdleBorder(0.28f, 0.42f, 0.62f, 0.55f);
+
     // Left: 10 slots list
+    ImGui::PushStyleColor(ImGuiCol_Border, !g_macro_focus_editor ? kFocusBorder : kIdleBorder);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, !g_macro_focus_editor ? 2.0f : 1.0f);
     ImGui::BeginChild("##MacroSlotsPane", ImVec2(320.0f, 252.0f), true);
     static const char* kKeys[10] = { "1","2","3","4","5","6","7","8","9","0" };
     for (int i = 0; i < ui_overlay::kNumSlots; ++i) {
@@ -1325,51 +1344,116 @@ void RenderMacroPanel() {
         ImGui::PushID(i);
         if (ImGui::Selectable(row, sel)) {
             g_macro_slot = i;
+            g_macro_focus_editor = false;
             SyncMacroEditorBuffers(book);
         }
         ImGui::PopID();
     }
     ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
 
     ImGui::SameLine(0.0f, 10.0f);
 
-    // Right: Slot editor
+    // Right: Slot editor (Label / Command / Save / Fire / Clear)
+    ImGui::PushStyleColor(ImGuiCol_Border, g_macro_focus_editor ? kFocusBorder : kIdleBorder);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, g_macro_focus_editor ? 2.0f : 1.0f);
     ImGui::BeginChild("##MacroEditorPane", ImVec2(0.0f, 252.0f), true);
+    if (g_macro_clear_active) {
+        ImGui::ClearActiveID();
+        g_macro_clear_active = false;
+    }
+
     ImGui::TextColored(g_macro_pal == 0 ? ImVec4(0.35f, 0.72f, 1.0f, 1.0f) : ImVec4(1.0f, 0.78f, 0.30f, 1.0f),
-                       "Editing Set %d  %s + %s",
+                       "%sEditing Set %d  %s + %s",
+                       g_macro_focus_editor ? "> " : "",
                        g_macro_set + 1, g_macro_pal == 0 ? "CTRL" : "ALT", kKeys[g_macro_slot]);
     ImGui::Spacing();
-    ImGui::InputText("Label", g_macro_label, sizeof(g_macro_label));
-    ImGui::InputText("Command", g_macro_cmd, sizeof(g_macro_cmd));
-    ImGui::TextDisabled("Examples: input /magic \"Cure IV\" <stpc>  |  input /ws \"Savage Blade\" <t>");
+
+    const bool lbl_foc = (g_macro_focus_editor && g_macro_ed_cursor == 0);
+    if (lbl_foc) {
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.18f, 0.34f, 0.54f, 0.95f));
+        ImGui::PushStyleColor(ImGuiCol_Border, kFocusBorder);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.0f);
+    }
+    if (g_macro_request_kbd_focus == 0) {
+        ImGui::SetKeyboardFocusHere();
+        g_macro_request_kbd_focus = -1;
+    }
+    if (ImGui::InputText("Label##MacroLbl", g_macro_label, sizeof(g_macro_label), ImGuiInputTextFlags_EnterReturnsTrue)) {
+        g_macro_ed_cursor = 1;
+    }
+    const bool lbl_active = ImGui::IsItemActive();
+    if (ImGui::IsItemClicked()) { g_macro_focus_editor = true; g_macro_ed_cursor = 0; }
+    if (lbl_foc) { ImGui::PopStyleVar(); ImGui::PopStyleColor(2); }
+
+    const bool cmd_foc = (g_macro_focus_editor && g_macro_ed_cursor == 1);
+    if (cmd_foc) {
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.18f, 0.34f, 0.54f, 0.95f));
+        ImGui::PushStyleColor(ImGuiCol_Border, kFocusBorder);
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.0f);
+    }
+    if (g_macro_request_kbd_focus == 1) {
+        ImGui::SetKeyboardFocusHere();
+        g_macro_request_kbd_focus = -1;
+    }
+    if (ImGui::InputText("Command##MacroCmd", g_macro_cmd, sizeof(g_macro_cmd), ImGuiInputTextFlags_EnterReturnsTrue)) {
+        g_macro_ed_cursor = 2;
+    }
+    const bool cmd_active = ImGui::IsItemActive();
+    if (ImGui::IsItemClicked()) { g_macro_focus_editor = true; g_macro_ed_cursor = 1; }
+    if (cmd_foc) { ImGui::PopStyleVar(); ImGui::PopStyleColor(2); }
+
+    g_macro_typing = (lbl_active || cmd_active);
+
+    if (g_macro_typing) {
+        ImGui::TextColored(ImVec4(1.0f, 0.88f, 0.40f, 1.0f), "Typing with keyboard... (Enter: Next | B/Esc: Stop)");
+    } else {
+        ImGui::TextDisabled("Examples: input /magic \"Cure IV\" <stpc>  |  input /ws \"Savage Blade\" <t>");
+    }
     ImGui::Spacing();
 
-    if (ImGui::Button("Save Slot")) {
+    auto render_med_btn = [&](int idx, const char* lbl, bool accent, auto on_click) {
+        if (idx > 2) ImGui::SameLine();
+        const bool bfoc = (g_macro_focus_editor && g_macro_ed_cursor == idx);
+        if (accent) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.44f, 0.30f, 0.95f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.56f, 0.38f, 1.0f));
+        }
+        if (bfoc) {
+            ImGui::PushStyleColor(ImGuiCol_Border, kFocusBorder);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.0f);
+        }
+        if (ImGui::Button(lbl)) {
+            g_macro_focus_editor = true;
+            g_macro_ed_cursor = idx;
+            on_click();
+        }
+        if (bfoc) { ImGui::PopStyleVar(); ImGui::PopStyleColor(); }
+        if (accent) ImGui::PopStyleColor(2);
+    };
+
+    render_med_btn(2, "Save Slot", true, [&]() {
         char cmd[512];
         std::snprintf(cmd, sizeof(cmd), "quetz setslot %d %s %d \"%s\" \"%s\"",
                       g_macro_set + 1, g_macro_pal == 0 ? "ctrl" : "alt", g_macro_slot + 1,
                       EscapeQuoted(g_macro_label).c_str(), EscapeQuoted(g_macro_cmd).c_str());
         ui_overlay::PushCommand(cmd);
         ui_overlay::ShowToastMsg("Saved macro slot!", 1.8);
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Pick Action...")) {
-        ui_overlay::OpenActionPickerForSlot(g_macro_set, g_macro_pal, g_macro_slot);
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Fire / Test")) {
+    });
+    render_med_btn(3, "Fire / Test", false, [&]() {
         ui_overlay::SetActiveSet(g_macro_set);
         ui_overlay::FireMacroSlot(g_macro_pal, g_macro_slot);
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Clear Slot")) {
+    });
+    render_med_btn(4, "Clear Slot", false, [&]() {
         char cmd[64];
         std::snprintf(cmd, sizeof(cmd), "quetz clear %d %s %d",
                       g_macro_set + 1, g_macro_pal == 0 ? "ctrl" : "alt", g_macro_slot + 1);
         ui_overlay::PushCommand(cmd);
         g_macro_label[0] = '\0';
         g_macro_cmd[0] = '\0';
-    }
+    });
+
     ImGui::Spacing();
     ImGui::Separator();
     if (ImGui::Button("Reload bars.lua")) {
@@ -1377,7 +1461,14 @@ void RenderMacroPanel() {
         g_loaded_set = -1;
     }
     ImGui::EndChild();
-    ImGui::TextDisabled("LB/RB: Set | U/D: Slot | L/R: CTRL/ALT | A: Fire | Y: Pick Action | X: Clear | B: Back");
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+
+    if (g_macro_focus_editor) {
+        ImGui::TextDisabled("U/D: Select Field/Btn | A: Edit/Run | Y or B: Back to Slots");
+    } else {
+        ImGui::TextDisabled("LB/RB: Set | U/D: Slot | L/R: CTRL/ALT | Y: Edit Fields | A: Fire | X: Clear | B: Back");
+    }
 }
 
 void RenderActionListPanel() {
@@ -1686,7 +1777,14 @@ void OpenPanel(const char* panel_id) {
         if (p != Panel::None) {
             g_active_panel = p;
             if (p == Panel::Equipment) ui_overlay::PushCommand("quetz refreshequip");
-            else if (p == Panel::Macros) { g_macro_set = ui_overlay::GetActiveSet(); g_loaded_set = -1; }
+            else if (p == Panel::Macros) {
+                g_macro_set = ui_overlay::GetActiveSet();
+                g_loaded_set = -1;
+                g_macro_focus_editor = false;
+                g_macro_ed_cursor = 0;
+                g_macro_request_kbd_focus = -1;
+                g_macro_typing = false;
+            }
             else if (p == Panel::Mounts) {
                 g_mount_cursor = 0;
                 g_mount_scroll = true;
@@ -1868,13 +1966,59 @@ void HandleGamepadInput(WORD pressed, WORD hold_dpad, WORD confirm_btn, WORD can
     }
 
     if (g_active_panel == Panel::Macros) {
+        if (g_macro_typing) {
+            if (pressed & cancel_btn) g_macro_clear_active = true;
+            return;
+        }
+        if (pressed & kBtnY) {
+            g_macro_focus_editor = !g_macro_focus_editor;
+            return;
+        }
+        if (g_macro_focus_editor) {
+            if (up) g_macro_ed_cursor = WrapIndex(g_macro_ed_cursor - 1, 5);
+            if (dn) g_macro_ed_cursor = WrapIndex(g_macro_ed_cursor + 1, 5);
+            if (g_macro_ed_cursor >= 2) {
+                if (lt) g_macro_ed_cursor = 2 + WrapIndex(g_macro_ed_cursor - 2 - 1, 3);
+                if (rt) g_macro_ed_cursor = 2 + WrapIndex(g_macro_ed_cursor - 2 + 1, 3);
+            }
+            if (pressed & confirm_btn) {
+                switch (g_macro_ed_cursor) {
+                    case 0: g_macro_request_kbd_focus = 0; break;
+                    case 1: g_macro_request_kbd_focus = 1; break;
+                    case 2: {
+                        char cmd[512];
+                        std::snprintf(cmd, sizeof(cmd), "quetz setslot %d %s %d \"%s\" \"%s\"",
+                                      g_macro_set + 1, g_macro_pal == 0 ? "ctrl" : "alt", g_macro_slot + 1,
+                                      EscapeQuoted(g_macro_label).c_str(), EscapeQuoted(g_macro_cmd).c_str());
+                        ui_overlay::PushCommand(cmd);
+                        ui_overlay::ShowToastMsg("Saved macro slot!", 1.8);
+                        break;
+                    }
+                    case 3:
+                        ui_overlay::SetActiveSet(g_macro_set);
+                        ui_overlay::FireMacroSlot(g_macro_pal, g_macro_slot);
+                        break;
+                    case 4: {
+                        char cmd[64];
+                        std::snprintf(cmd, sizeof(cmd), "quetz clear %d %s %d",
+                                      g_macro_set + 1, g_macro_pal == 0 ? "ctrl" : "alt", g_macro_slot + 1);
+                        ui_overlay::PushCommand(cmd);
+                        g_macro_label[0] = '\0';
+                        g_macro_cmd[0] = '\0';
+                        break;
+                    }
+                    default: break;
+                }
+            }
+            if (pressed & cancel_btn) g_macro_focus_editor = false;
+            return;
+        }
         if (pressed & kBtnLeftShoulder)  { g_macro_set = WrapIndex(g_macro_set - 1, ui_overlay::kNumSets); g_loaded_set = -1; }
         if (pressed & kBtnRightShoulder) { g_macro_set = WrapIndex(g_macro_set + 1, ui_overlay::kNumSets); g_loaded_set = -1; }
         if (up) g_macro_slot = WrapIndex(g_macro_slot - 1, ui_overlay::kNumSlots);
         if (dn) g_macro_slot = WrapIndex(g_macro_slot + 1, ui_overlay::kNumSlots);
         if (lt || rt) { g_macro_pal = 1 - g_macro_pal; g_loaded_pal = -1; }
         if (pressed & confirm_btn) { ui_overlay::SetActiveSet(g_macro_set); ui_overlay::FireMacroSlot(g_macro_pal, g_macro_slot); }
-        if (pressed & kBtnY) ui_overlay::OpenActionPickerForSlot(g_macro_set, g_macro_pal, g_macro_slot);
         if (pressed & kBtnX) {
             char cmd[64];
             std::snprintf(cmd, sizeof(cmd), "quetz clear %d %s %d",
@@ -2083,6 +2227,10 @@ void HandleGamepadInput(WORD pressed, WORD hold_dpad, WORD confirm_btn, WORD can
                 ui_overlay::PushCommand("input /mount \"" + m.name + "\"");
                 ui_overlay::ShowToastMsg("Calling mount: " + m.name, 2.0);
                 Close();
+            }
+            if (pressed & kBtnY) {
+                const auto& m = mounts[g_mount_cursor];
+                ui_overlay::QueueAssignAction("mount", m.name, "");
             }
         }
         if (pressed & cancel_btn) g_active_panel = Panel::None;

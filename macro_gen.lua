@@ -117,6 +117,34 @@ local function find_entry(tbl, id_or_name)
 end
 
 function macro_gen.build_macro(kind, id_or_name, target_override)
+    local raw_k = tostring(kind or ''):lower()
+    if raw_k == 'mount' then
+        local name = tostring(id_or_name or '')
+        if name == '' then return nil, 'Missing mount name' end
+        return {
+            kind    = 'mount',
+            name    = name,
+            label   = macro_gen.make_short_label(name),
+            target  = '',
+            command = ('input /mount "%s"'):format(name),
+            tooltip = name .. ' (Mount)',
+            recast  = '',
+        }
+    elseif raw_k == 'cmd' then
+        local label_src = tostring(id_or_name or '')
+        local cmd_str = tostring(target_override or '')
+        if cmd_str == '' then return nil, 'Missing command text' end
+        return {
+            kind    = 'cmd',
+            name    = label_src ~= '' and label_src or cmd_str,
+            label   = macro_gen.make_short_label(label_src ~= '' and label_src or cmd_str),
+            target  = '',
+            command = cmd_str,
+            tooltip = (label_src ~= '' and label_src or cmd_str) .. ' (CMD)',
+            recast  = '',
+        }
+    end
+
     local k = normalize_kind(kind)
     if not k then return nil, 'Unknown action kind: ' .. tostring(kind) end
     local tbl = get_table_for_kind(k)
