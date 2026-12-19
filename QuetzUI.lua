@@ -325,6 +325,20 @@ local function sync_player_state()
     sync_party_state()
 end
 
+local SPELL_SKILL_LABEL = {
+    [32] = 'Divine',
+    [33] = 'Healing',
+    [34] = 'Enhancing',
+    [35] = 'Enfeebling',
+    [36] = 'Elemental',
+    [37] = 'Dark',
+    [38] = 'Summoning',
+    [39] = 'Ninjutsu',
+    [40] = 'Song',
+    [43] = 'Blue Magic',
+    [44] = 'Geomancy',
+}
+
 local function sync_learned_actions()
     local player = windower.ffxi.get_player()
     if not player then return end
@@ -399,7 +413,7 @@ local function sync_learned_actions()
                         label   = macro_gen.make_short_label(sp.en),
                         command = ('input %s "%s" %s'):format(sp.prefix or '/magic', sp.en, tgt),
                         target  = tgt,
-                        tooltip = sp.type or 'Spell',
+                        tooltip = (sp.skill and SPELL_SKILL_LABEL[sp.skill]) or sp.type or 'Spell',
                         mp_cost = sp.mp_cost or 0,
                         tp_cost = 0,
                     }

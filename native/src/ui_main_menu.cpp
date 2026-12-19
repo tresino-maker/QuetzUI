@@ -175,7 +175,6 @@ int g_arch_btn = 0;               // 0..7 action buttons
 std::string g_gs_selected_id;
 
 // Mounts panel state
-char g_mount_filter[64] = {};
 int g_mount_cursor = 0;
 bool g_mount_scroll = false;
 
@@ -190,13 +189,17 @@ char g_macro_label[32] = {};
 char g_macro_cmd[256] = {};
 
 // List panels state (Items / Magic / Abilities / Trusts)
-char g_list_filter[64] = {};
 int g_abil_tab = 0;               // 0=Job Abilities, 1=Weapon Skills
 int g_list_cursor = 0;
 bool g_list_scroll = false;
-char g_trust_filter[64] = {};
 int g_trust_cursor = 0;
 bool g_trust_scroll = false;
+
+// Magic filter & sort state (controller X toggles Bar <-> List)
+int g_magic_type_idx = 0;         // 0=All, 1..N=distinct types present
+int g_magic_sort_mode = 0;        // 0=Type+A-Z, 1=A-Z, 2=MP Cost
+bool g_magic_focus_bar = false;
+int g_magic_bar_cursor = 0;       // 0..N-1=type pills, N=Sort pill
 
 Panel PanelFromId(const std::string& id) {
     if (id == "equip" || id == "equipment") return Panel::Equipment;
@@ -256,45 +259,84 @@ std::string BuildImmediateActionCmd(const ui_overlay::ActionEntry& a) {
     return buf;
 }
 
+int MagicTypeRank(const std::string& t) {
+    static const char* kOrder[] = {
+        "Blue Magic", "Healing", "Enhancing", "Enfeebling", "Elemental",
+        "Dark", "Divine", "Ninjutsu", "Song", "Summoning", "Geomancy",
+    };
+    for (int i = 0; i < static_cast<int>(sizeof(kOrder) / sizeof(kOrder[0])); ++i) {
+        if (t == kOrder[i]) return i;
+    }
+    return 100;
+}
+
+std::vector<std::string> GetMagicTypes(const std::vector<ui_overlay::ActionEntry>& spells) {
+    std::vector<std::string> present;
+    for (const auto& s : spells) {
+        const std::string ty = s.tooltip.empty() ? std::string("Spell") : s.tooltip;
+        if (std::find(present.begin(), present.end(), ty) == present.end()) {
+            present.push_back(ty);
+        }
+    }
+    std::sort(present.begin(), present.end(), [](const std::string& a, const std::string& b) {
+        const int ra = MagicTypeRank(a);
+        const int rb = MagicTypeRank(b);
+        if (ra != rb) return ra < rb;
+        return a < b;
+    });
+    std::vector<std::string> out;
+    out.reserve(present.size() + 1);
+    out.push_back("All");
+    for (auto& ty : present) out.push_back(std::move(ty));
+    return out;
+}
+
 std::vector<ui_overlay::ActionEntry> BuildActiveListEntries() {
     auto la = ui_overlay::GetLearnedActionsCopy();
-    std::vector<ui_overlay::ActionEntry>* src = nullptr;
-    if (g_active_panel == Panel::Items) src = &la.items;
-    else if (g_active_panel == Panel::Magic) src = &la.spells;
-    else if (g_active_panel == Panel::Abilities) src = (g_abil_tab == 0) ? &la.job_abilities : &la.weapon_skills;
-    if (!src) return {};
+    if (g_active_panel == Panel::Magic) {
+        auto types = GetMagicTypes(la.spells);
+        g_magic_type_idx = std::max(0, std::min(static_cast<int>(types.size()) - 1, g_magic_type_idx));
+        const bool filter_type = (g_magic_type_idx > 0);
+        const std::string want_type = filter_type ? types[g_magic_type_idx] : std::string();
 
-    const std::string fl = ToLower(g_list_filter);
-    std::vector<ui_overlay::ActionEntry> out;
-    out.reserve(src->size());
-    for (const auto& e : *src) {
-        if (!fl.empty() && ToLower(e.name).find(fl) == std::string::npos) continue;
-        out.push_back(e);
+        std::vector<ui_overlay::ActionEntry> out;
+        out.reserve(la.spells.size());
+        for (const auto& e : la.spells) {
+            const std::string ty = e.tooltip.empty() ? std::string("Spell") : e.tooltip;
+            if (filter_type && ty != want_type) continue;
+            out.push_back(e);
+        }
+        std::sort(out.begin(), out.end(), [](const ui_overlay::ActionEntry& a, const ui_overlay::ActionEntry& b) {
+            if (g_magic_sort_mode == 1) {
+                return a.name < b.name;
+            }
+            if (g_magic_sort_mode == 2) {
+                if (a.mp_cost != b.mp_cost) return a.mp_cost < b.mp_cost;
+                return a.name < b.name;
+            }
+            const std::string ta = a.tooltip.empty() ? std::string("Spell") : a.tooltip;
+            const std::string tb = b.tooltip.empty() ? std::string("Spell") : b.tooltip;
+            const int ra = MagicTypeRank(ta);
+            const int rb = MagicTypeRank(tb);
+            if (ra != rb) return ra < rb;
+            if (ta != tb) return ta < tb;
+            return a.name < b.name;
+        });
+        return out;
     }
-    return out;
+
+    if (g_active_panel == Panel::Items) return la.items;
+    if (g_active_panel == Panel::Abilities) return (g_abil_tab == 0) ? la.job_abilities : la.weapon_skills;
+    return {};
 }
 
 std::vector<ui_overlay::ActionEntry> FilteredTrusts() {
-    auto la = ui_overlay::GetLearnedActionsCopy();
-    const std::string fl = ToLower(g_trust_filter);
-    std::vector<ui_overlay::ActionEntry> out;
-    out.reserve(la.trusts.size());
-    for (const auto& t : la.trusts) {
-        if (!fl.empty() && ToLower(t.name).find(fl) == std::string::npos) continue;
-        out.push_back(t);
-    }
-    return out;
+    return ui_overlay::GetLearnedActionsCopy().trusts;
 }
 
 std::vector<ui_overlay::MountEntry> FilteredMounts() {
-    std::vector<ui_overlay::MountEntry> out;
-    const std::string fl = ToLower(g_mount_filter);
     std::lock_guard<std::mutex> lock(g_mutex);
-    for (const auto& m : g_mounts) {
-        if (!fl.empty() && ToLower(m.name).find(fl) == std::string::npos) continue;
-        out.push_back(m);
-    }
-    return out;
+    return g_mounts;
 }
 
 std::vector<std::string> GetGsCategories(const ui_overlay::GsSetCatalog& cat) {
@@ -333,7 +375,6 @@ void ActivateMenuItem(const ui_overlay::MainMenuItem& item) {
             return;
         }
         g_active_panel = Panel::Mounts;
-        g_mount_filter[0] = '\0';
         g_mount_cursor = 0;
         g_mount_scroll = true;
         ui_overlay::PushCommand("quetz refreshmounts");
@@ -342,9 +383,13 @@ void ActivateMenuItem(const ui_overlay::MainMenuItem& item) {
     Panel p = PanelFromId(item.id);
     if (p != Panel::None) {
         g_active_panel = p;
-        g_list_filter[0] = '\0';
         g_list_cursor = 0;
         g_list_scroll = true;
+        if (p == Panel::Magic) {
+            g_magic_focus_bar = false;
+            g_magic_type_idx = 0;
+            g_magic_bar_cursor = 0;
+        }
         if (p == Panel::Equipment) {
             g_equip_focus = EquipFocus::Grid;
             g_equip_picker_cursor = 0;
@@ -354,11 +399,9 @@ void ActivateMenuItem(const ui_overlay::MainMenuItem& item) {
             g_macro_set = ui_overlay::GetActiveSet();
             g_loaded_set = -1; // Force reload of editor buffers
         } else if (p == Panel::Trusts) {
-            g_trust_filter[0] = '\0';
             g_trust_cursor = 0;
             g_trust_scroll = true;
         } else if (p == Panel::Mounts) {
-            g_mount_filter[0] = '\0';
             g_mount_cursor = 0;
             g_mount_scroll = true;
             ui_overlay::PushCommand("quetz refreshmounts");
@@ -957,17 +1000,16 @@ void RenderMountsPanel() {
         ImGui::Separator();
     }
 
-    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 74.0f);
-    ImGui::InputTextWithHint("##MountFilter", "Search mounts...", g_mount_filter, sizeof(g_mount_filter));
-    ImGui::SameLine();
+    auto mounts = FilteredMounts();
+    const int count = static_cast<int>(mounts.size());
+    if (count > 0) g_mount_cursor = WrapIndex(g_mount_cursor, count);
+
+    ImGui::TextColored(ImVec4(0.65f, 0.85f, 1.0f, 0.90f), "Owned Mounts (%d)", count);
+    ImGui::SameLine(ImGui::GetContentRegionAvail().x - 62.0f);
     if (ImGui::SmallButton("Refresh")) {
         ui_overlay::PushCommand("quetz refreshmounts");
     }
     ImGui::Separator();
-
-    auto mounts = FilteredMounts();
-    const int count = static_cast<int>(mounts.size());
-    if (count > 0) g_mount_cursor = WrapIndex(g_mount_cursor, count);
 
     ImGui::BeginChild("##MountListScroll", ImVec2(0.0f, 250.0f), true);
     for (int i = 0; i < count; ++i) {
@@ -1339,38 +1381,114 @@ void RenderMacroPanel() {
 }
 
 void RenderActionListPanel() {
-    if (g_active_panel == Panel::Abilities) {
+    const ImVec4 kFocusBorder(0.42f, 0.88f, 1.0f, 1.0f);
+    const ImVec4 kIdleBorder(0.28f, 0.42f, 0.62f, 0.55f);
+
+    if (g_active_panel == Panel::Magic) {
+        auto la = ui_overlay::GetLearnedActionsCopy();
+        auto types = GetMagicTypes(la.spells);
+        const int num_types = static_cast<int>(types.size());
+        g_magic_type_idx = std::max(0, std::min(num_types - 1, g_magic_type_idx));
+        g_magic_bar_cursor = std::max(0, std::min(num_types, g_magic_bar_cursor));
+
+        static const char* kSortLabels[3] = { "Sort: Type", "Sort: A-Z", "Sort: MP" };
+
+        // Zone 0: Magic Type & Sort bar (controller X toggles focus between Bar and List)
+        ImGui::PushStyleColor(ImGuiCol_Border, g_magic_focus_bar ? kFocusBorder : kIdleBorder);
+        ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, g_magic_focus_bar ? 2.0f : 1.0f);
+        ImGui::BeginChild("##MagicFilterBar", ImVec2(0.0f, 0.0f),
+                          ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+                          ImGuiWindowFlags_NoScrollbar);
+        const float max_x = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+        for (int i = 0; i < num_types; ++i) {
+            const bool is_active = (i == g_magic_type_idx);
+            const bool is_bfoc = (g_magic_focus_bar && i == g_magic_bar_cursor);
+            if (i > 0) {
+                const float next_w = ImGui::CalcTextSize(types[i].c_str()).x + 18.0f;
+                const float last_x = ImGui::GetItemRectMax().x;
+                if (last_x + ImGui::GetStyle().ItemSpacing.x + next_w < max_x) {
+                    ImGui::SameLine();
+                }
+            }
+            ImGui::PushID(i);
+            if (is_active) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.42f, 0.68f, 0.96f));
+            if (is_bfoc) {
+                ImGui::PushStyleColor(ImGuiCol_Border, kFocusBorder);
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.0f);
+            }
+            if (ImGui::SmallButton(types[i].c_str())) {
+                g_magic_type_idx = i;
+                g_magic_bar_cursor = i;
+                g_magic_focus_bar = false;
+                g_list_cursor = 0;
+                g_list_scroll = true;
+            }
+            if (is_bfoc) { ImGui::PopStyleVar(); ImGui::PopStyleColor(); }
+            if (is_active) ImGui::PopStyleColor();
+            ImGui::PopID();
+        }
+        // Sort pill at end of bar
+        {
+            const char* slbl = kSortLabels[g_magic_sort_mode % 3];
+            const float next_w = ImGui::CalcTextSize(slbl).x + 18.0f;
+            const float last_x = ImGui::GetItemRectMax().x;
+            if (last_x + ImGui::GetStyle().ItemSpacing.x + next_w < max_x) {
+                ImGui::SameLine();
+            }
+            const bool is_bfoc = (g_magic_focus_bar && g_magic_bar_cursor == num_types);
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.34f, 0.28f, 0.95f));
+            if (is_bfoc) {
+                ImGui::PushStyleColor(ImGuiCol_Border, kFocusBorder);
+                ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.0f);
+            }
+            if (ImGui::SmallButton(slbl)) {
+                g_magic_sort_mode = (g_magic_sort_mode + 1) % 3;
+                g_magic_bar_cursor = num_types;
+                g_list_cursor = 0;
+                g_list_scroll = true;
+            }
+            if (is_bfoc) { ImGui::PopStyleVar(); ImGui::PopStyleColor(); }
+            ImGui::PopStyleColor();
+        }
+        ImGui::EndChild();
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor();
+    } else if (g_active_panel == Panel::Abilities) {
         if (ImGui::RadioButton("Job Abilities", &g_abil_tab, 0)) { g_list_cursor = 0; g_list_scroll = true; }
         ImGui::SameLine();
         if (ImGui::RadioButton("Weapon Skills", &g_abil_tab, 1)) { g_list_cursor = 0; g_list_scroll = true; }
-        ImGui::SameLine(0.0f, 16.0f);
+        ImGui::Separator();
     }
-    ImGui::SetNextItemWidth(-1.0f);
-    ImGui::InputTextWithHint("##MainListFilter", "Search...", g_list_filter, sizeof(g_list_filter));
-    ImGui::Separator();
 
     auto entries = BuildActiveListEntries();
     const int count = static_cast<int>(entries.size());
     if (count > 0) g_list_cursor = WrapIndex(g_list_cursor, count);
 
+    const bool list_focused = (g_active_panel != Panel::Magic) || !g_magic_focus_bar;
+    ImGui::PushStyleColor(ImGuiCol_Border, list_focused ? kFocusBorder : kIdleBorder);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, (g_active_panel == Panel::Magic && list_focused) ? 2.0f : 1.0f);
     ImGui::BeginChild("##MainActionScroll", ImVec2(0.0f, 250.0f), true);
     for (int i = 0; i < count; ++i) {
         const auto& e = entries[i];
-        const bool sel = (i == g_list_cursor);
+        const bool sel = (list_focused && i == g_list_cursor);
         ImGui::PushID(i);
 
-        char row[128];
+        char row[160];
         if (e.kind == "item") {
             if (e.tooltip == "Equipped") std::snprintf(row, sizeof(row), "%s  [Eq]", e.name.c_str());
             else if (e.tooltip == "Temporary") std::snprintf(row, sizeof(row), "%s  [Temp] x%d", e.name.c_str(), e.count);
             else if (e.count > 0) std::snprintf(row, sizeof(row), "%s  (x%d)", e.name.c_str(), e.count);
             else std::snprintf(row, sizeof(row), "%s", e.name.c_str());
+        } else if (g_active_panel == Panel::Magic && g_magic_type_idx == 0 && !e.tooltip.empty()) {
+            if (e.mp_cost > 0) std::snprintf(row, sizeof(row), "%s  [%s]  (%d MP)", e.name.c_str(), e.tooltip.c_str(), e.mp_cost);
+            else std::snprintf(row, sizeof(row), "%s  [%s]", e.name.c_str(), e.tooltip.c_str());
         } else if (e.mp_cost > 0) std::snprintf(row, sizeof(row), "%s  (%d MP)", e.name.c_str(), e.mp_cost);
         else if (e.tp_cost > 0) std::snprintf(row, sizeof(row), "%s  (%d TP)", e.name.c_str(), e.tp_cost);
         else std::snprintf(row, sizeof(row), "%s", e.name.c_str());
 
         if (ImGui::Selectable(row, sel, 0, ImVec2(390.0f, 20.0f))) {
             g_list_cursor = i;
+            g_magic_focus_bar = false;
             ui_overlay::PushCommand(BuildImmediateActionCmd(e));
         }
         if (sel && g_list_scroll) {
@@ -1385,8 +1503,13 @@ void RenderActionListPanel() {
     }
     if (count == 0) ImGui::TextDisabled("(no matching entries)");
     ImGui::EndChild();
-    if (g_active_panel == Panel::Abilities) {
-        ImGui::TextDisabled("A/Click: Use | Y/+Bar: Macro | L/R: Page | LB/RB: Switch Tab | B: Back");
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+
+    if (g_active_panel == Panel::Magic) {
+        ImGui::TextDisabled("X: Bar/List | A: Cast | Y/+Bar: Macro | L/R: Page | LB/RB: Type | B: Back");
+    } else if (g_active_panel == Panel::Abilities) {
+        ImGui::TextDisabled("A/Click: Use | Y/+Bar: Macro | L/R: Page | X or LB/RB: Tab | B: Back");
     } else {
         ImGui::TextDisabled("A/Click: Use | Y/+Bar: Macro | L/R: Page | B: Back");
     }
@@ -1454,10 +1577,6 @@ void RenderTrustsPanel() {
         ui_overlay::ShowToastMsg("Dismissed all Trusts", 1.8);
     }
     ImGui::EndDisabled();
-    ImGui::Separator();
-
-    ImGui::SetNextItemWidth(-1.0f);
-    ImGui::InputTextWithHint("##TrustFilter", "Search Trusts...", g_trust_filter, sizeof(g_trust_filter));
     ImGui::Separator();
 
     auto trusts = FilteredTrusts();
@@ -1569,7 +1688,6 @@ void OpenPanel(const char* panel_id) {
             if (p == Panel::Equipment) ui_overlay::PushCommand("quetz refreshequip");
             else if (p == Panel::Macros) { g_macro_set = ui_overlay::GetActiveSet(); g_loaded_set = -1; }
             else if (p == Panel::Mounts) {
-                g_mount_filter[0] = '\0';
                 g_mount_cursor = 0;
                 g_mount_scroll = true;
                 ui_overlay::PushCommand("quetz refreshmounts");
@@ -1770,11 +1888,67 @@ void HandleGamepadInput(WORD pressed, WORD hold_dpad, WORD confirm_btn, WORD can
     }
 
     if (g_active_panel == Panel::Items || g_active_panel == Panel::Magic || g_active_panel == Panel::Abilities) {
-        if (g_active_panel == Panel::Abilities && ((pressed & kBtnLeftShoulder) || (pressed & kBtnRightShoulder))) {
+        if (g_active_panel == Panel::Abilities && ((pressed & kBtnX) || (pressed & kBtnLeftShoulder) || (pressed & kBtnRightShoulder))) {
             g_abil_tab = 1 - g_abil_tab;
             g_list_cursor = 0;
             g_list_scroll = true;
             return;
+        }
+        if (g_active_panel == Panel::Magic) {
+            auto la = ui_overlay::GetLearnedActionsCopy();
+            auto types = GetMagicTypes(la.spells);
+            const int num_types = static_cast<int>(types.size());
+
+            if (pressed & kBtnX) {
+                g_magic_focus_bar = !g_magic_focus_bar;
+                if (g_magic_focus_bar) g_magic_bar_cursor = std::max(0, std::min(num_types - 1, g_magic_type_idx));
+                return;
+            }
+            if ((pressed & kBtnLeftShoulder) || (pressed & kBtnRightShoulder)) {
+                const int delta = (pressed & kBtnRightShoulder) ? 1 : -1;
+                g_magic_type_idx = WrapIndex(g_magic_type_idx + delta, num_types);
+                g_magic_bar_cursor = g_magic_type_idx;
+                g_list_cursor = 0;
+                g_list_scroll = true;
+                return;
+            }
+            if (g_magic_focus_bar) {
+                if (lt) {
+                    g_magic_bar_cursor = WrapIndex(g_magic_bar_cursor - 1, num_types + 1);
+                    if (g_magic_bar_cursor < num_types) {
+                        g_magic_type_idx = g_magic_bar_cursor;
+                        g_list_cursor = 0;
+                        g_list_scroll = true;
+                    }
+                }
+                if (rt) {
+                    g_magic_bar_cursor = WrapIndex(g_magic_bar_cursor + 1, num_types + 1);
+                    if (g_magic_bar_cursor < num_types) {
+                        g_magic_type_idx = g_magic_bar_cursor;
+                        g_list_cursor = 0;
+                        g_list_scroll = true;
+                    }
+                }
+                if (dn) {
+                    g_magic_focus_bar = false;
+                }
+                if (pressed & confirm_btn) {
+                    if (g_magic_bar_cursor == num_types) {
+                        g_magic_sort_mode = (g_magic_sort_mode + 1) % 3;
+                        g_list_cursor = 0;
+                        g_list_scroll = true;
+                    } else {
+                        g_magic_type_idx = g_magic_bar_cursor;
+                        g_magic_focus_bar = false;
+                        g_list_cursor = 0;
+                        g_list_scroll = true;
+                    }
+                }
+                if (pressed & cancel_btn) {
+                    g_magic_focus_bar = false;
+                }
+                return;
+            }
         }
         auto entries = BuildActiveListEntries();
         const int cnt = static_cast<int>(entries.size());
