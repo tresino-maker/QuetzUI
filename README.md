@@ -37,7 +37,7 @@ A self-contained, controller-first UI replacement addon for **FINAL FANTASY XI**
 2. Clone this repository into `<Windower>\addons\QuetzUI`:
    ```powershell
    cd "<Windower>\addons"
-   git clone <REPO_URL> QuetzUI
+   git clone https://github.com/tresino-maker/QuetzUI.git QuetzUI
    ```
    *(If you don't have Git, download the ZIP from GitHub and extract it so `QuetzUI.lua` sits at `<Windower>\addons\QuetzUI\QuetzUI.lua`.)*
 3. In FFXI chat, run:
