@@ -1138,20 +1138,33 @@ void RenderMapPanel() {
     ui_overlay::GetPlayerPosCopy(px, py, pz);
     const uint32_t tid = ui_overlay::GetEffectiveTargetIdCopy();
 
+    ffxi_map::MapProjection proj;
+    const bool has_proj = ffxi_map::ProjectPlayer(ms.zone_id, ms.map_id, px, py, pz, proj);
+    const float player_u = has_proj ? proj.player_u : ms.player_u;
+    const float player_v = has_proj ? proj.player_v : ms.player_v;
+    const float uv_yalm_x = has_proj ? proj.uv_per_yalm_x : ms.uv_per_yalm_x;
+    const float uv_yalm_y = has_proj ? proj.uv_per_yalm_y : ms.uv_per_yalm_y;
+
     auto floors = ffxi_map::GetAvailableMapIds(ms.zone_id);
-    int display_map_id = ms.map_id;
+    int display_map_id = has_proj ? proj.map_id : ms.map_id;
     if (g_map_floor_idx >= 0 && g_map_floor_idx < static_cast<int>(floors.size())) {
         display_map_id = floors[g_map_floor_idx];
     }
+
+    int tw = 0, th = 0;
+    void* tex = ffxi_map::GetMapTexture(ms.zone_id, display_map_id, &tw, &th);
+    const char* src_badge = tex ? ffxi_map::GetCurrentMapSource() : "Radar";
 
     // Header controls
     ImGui::TextColored(ImVec4(0.55f, 0.88f, 1.0f, 1.0f), "%s",
                        ms.zone_name.empty() ? ("Zone " + std::to_string(ms.zone_id)).c_str() : ms.zone_name.c_str());
     if (!ms.pos_text.empty()) {
-        ImGui::SameLine(0.0f, 10.0f);
+        ImGui::SameLine(0.0f, 8.0f);
         ImGui::TextColored(ImVec4(1.0f, 0.90f, 0.55f, 1.0f), "%s", ms.pos_text.c_str());
     }
-    ImGui::SameLine(0.0f, 14.0f);
+    ImGui::SameLine(0.0f, 8.0f);
+    ImGui::TextColored(ImVec4(0.48f, 0.95f, 0.65f, 1.0f), "[%s]", src_badge);
+    ImGui::SameLine(0.0f, 12.0f);
     if (floors.size() > 1) {
         if (ImGui::SmallButton("<##FloorPrev")) {
             if (g_map_floor_idx < 0) g_map_floor_idx = 0;
@@ -1170,7 +1183,7 @@ void RenderMapPanel() {
     ImGui::SameLine();
     ImGui::Text("%.1fx", g_fullmap_zoom);
     ImGui::SameLine();
-    if (ImGui::SmallButton("+##MapZmUp")) g_fullmap_zoom = std::min(4.0f, g_fullmap_zoom + 0.5f);
+    if (ImGui::SmallButton("+##MapZmUp")) g_fullmap_zoom = std::min(6.0f, g_fullmap_zoom + 0.5f);
     ImGui::SameLine();
     if (ImGui::SmallButton("Center")) { g_fullmap_pan_u = 0.0f; g_fullmap_pan_v = 0.0f; }
     ImGui::SameLine();
@@ -1188,15 +1201,13 @@ void RenderMapPanel() {
 
     const float span = 1.0f / std::max(1.0f, g_fullmap_zoom);
     const float half = span * 0.5f;
-    float cx = (g_fullmap_zoom > 1.01f) ? (ms.player_u + g_fullmap_pan_u) : 0.5f;
-    float cy = (g_fullmap_zoom > 1.01f) ? (ms.player_v + g_fullmap_pan_v) : 0.5f;
+    float cx = (g_fullmap_zoom > 1.01f) ? (player_u + g_fullmap_pan_u) : 0.5f;
+    float cy = (g_fullmap_zoom > 1.01f) ? (player_v + g_fullmap_pan_v) : 0.5f;
     cx = std::max(half, std::min(1.0f - half, cx));
     cy = std::max(half, std::min(1.0f - half, cy));
     const float u0 = cx - half;
     const float v0 = cy - half;
 
-    int tw = 0, th = 0;
-    void* tex = ffxi_map::GetMapTexture(ms.zone_id, display_map_id, &tw, &th);
     if (tex) {
         dl->AddImage(reinterpret_cast<ImTextureID>(tex), p0, p1,
                      ImVec2(u0, v0), ImVec2(u0 + span, v0 + span),
@@ -1237,7 +1248,10 @@ void RenderMapPanel() {
     const bool canvas_hovered = ImGui::IsItemHovered();
     const ImVec2 mouse_pos = ImGui::GetIO().MousePos;
 
-    // Drag to pan when zoomed > 1.0x
+    // Mouse-wheel zoom & drag to pan when zoomed > 1.0x
+    if (canvas_hovered && ImGui::GetIO().MouseWheel != 0.0f) {
+        g_fullmap_zoom = std::max(1.0f, std::min(6.0f, g_fullmap_zoom + ImGui::GetIO().MouseWheel * 0.5f));
+    }
     if (canvas_hovered && g_fullmap_zoom > 1.01f && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) {
         const ImVec2 delta = ImGui::GetIO().MouseDelta;
         g_fullmap_pan_u = std::max(-0.5f, std::min(0.5f, g_fullmap_pan_u - (delta.x / map_sz) * span));
@@ -1249,11 +1263,12 @@ void RenderMapPanel() {
     const ui_overlay::EntityInfo* hovered_ent = nullptr;
     float best_h2 = 12.0f * 12.0f;
 
-    // Draw entity dots
+    // Draw entity dots (floor-filtered via map.ini AABBs)
     for (const auto& e : entities) {
         if (e.kind == ui_overlay::EntityKind::Self) continue;
-        const float eu = ms.player_u + (e.x - px) * ms.uv_per_yalm_x;
-        const float ev = ms.player_v + (e.y - py) * ms.uv_per_yalm_y;
+        if (!ffxi_map::IsEntityOnMap(ms.zone_id, display_map_id, e.x, e.y, e.z, pz)) continue;
+        const float eu = player_u + (e.x - px) * uv_yalm_x;
+        const float ev = player_v + (e.y - py) * uv_yalm_y;
         const ImVec2 pt = uv_to_px(eu, ev);
         if (pt.x < p0.x - 6.0f || pt.x > p1.x + 6.0f || pt.y < p0.y - 6.0f || pt.y > p1.y + 6.0f) continue;
 
@@ -1285,7 +1300,7 @@ void RenderMapPanel() {
     }
 
     // Player arrow
-    const ImVec2 pc = uv_to_px(ms.player_u, ms.player_v);
+    const ImVec2 pc = uv_to_px(player_u, player_v);
     const float fwd_x = std::cos(ms.heading);
     const float fwd_y = -std::sin(ms.heading);
     const float rgt_x = -fwd_y;

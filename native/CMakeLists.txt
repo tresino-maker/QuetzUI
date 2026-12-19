@@ -85,7 +85,7 @@ target_compile_definitions(_QuetzUI_ui PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX _CRT
 if(MSVC)
     target_compile_options(_QuetzUI_ui PRIVATE /W3 /O2 /EHsc)
 endif()
-target_link_libraries(_QuetzUI_ui PRIVATE user32 gdi32 dwmapi)
+target_link_libraries(_QuetzUI_ui PRIVATE user32 gdi32 dwmapi windowscodecs ole32)
 
 add_custom_command(TARGET _QuetzUI_ui POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${ADDON_LIBS_DIR}"

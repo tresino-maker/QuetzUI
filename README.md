@@ -17,6 +17,7 @@ A self-contained, controller-first UI replacement addon for **FINAL FANTASY XI**
   - **GearSwap Modes**: Dynamically loads available `gs c` commands and stance/tier modes for your active job.
   - **Mounts**: Instant dismount when mounted; searchable callable mount picker when unmounted.
   - **Trusts, Magic, Abilities, Items, Macros, Status, Map**: Full controller (`A` confirm, `B` cancel, `X`/`Y`/`LB`/`RB`) and software mouse cursor support.
+- **Minimap & Full Map (`F4`)**: FFXIDB-style circular or square radar (scroll to zoom, drag to move, double-click for Full Map, click dots to target) with `PC`/`NPC`/`Mob` toggles, optional rotation, exact `map.ini` floor/coordinate projection, and 4-tier map loading: PNG/FFXIDB overrides (`data/maps/png/` or `plugins/FFXIDB/map/maps/`) > Remapster HD DATs > Wiki-Annotated DATs > XIPivot / Client DATs.
 
 ## Keybinds
 
@@ -28,7 +29,7 @@ A self-contained, controller-first UI replacement addon for **FINAL FANTASY XI**
 | `F7` | Toggle Nearby Targets list |
 | `F6` | Toggle Party List |
 | `F5` / `-` / `Start` / `Y` | Open Main Menu |
-| `F4` | Toggle Minimap (off by default) |
+| `F4` | Toggle Minimap (on by default; circle/square, drag, scroll zoom) |
 | `A` / `B` (default) | Confirm / Cancel (swappable in `F9`) |
 
 ## Quick Install
@@ -50,6 +51,14 @@ A self-contained, controller-first UI replacement addon for **FINAL FANTASY XI**
 > - **No build step needed** — prebuilt x86 DLLs are already in `libs\`.
 > - **Install path independent** — FFXI, Windower, and optional XIPivot paths are detected automatically at runtime.
 > - **Recommended:** Unload legacy UI addons you no longer need (e.g., `Timers`, `TParty`) to avoid duplicate HUD elements.
+
+### Optional: Install High-Res & Annotated Maps
+QuetzUI includes `data\map.ini` for accurate coordinates and automatically uses your vanilla FFXI client maps or any `FFXIDB` PNG pack. To download **Remapster 1024px HD Map Pack 1+2** (402 maps) + **xurion/ffxi-map-dats** (38 annotated maps) locally into `data\maps\`:
+```powershell
+cd "<Windower>\addons\QuetzUI"
+powershell -ExecutionPolicy Bypass -File .\install_maps.ps1
+```
+Then run `//lua reload QuetzUI` in-game.
 
 ## Updating
 

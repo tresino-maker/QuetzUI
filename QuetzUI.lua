@@ -1130,7 +1130,7 @@ local function sync_map_state(me)
     local has_coords = false
     if windower.ffxi.get_map_data then
         local ok, m1, m2, m3 = pcall(windower.ffxi.get_map_data)
-        if not ok or m2 == nil then
+        if not ok or m1 == nil then
             ok, m1, m2, m3 = pcall(windower.ffxi.get_map_data, px, py, pz)
         end
         if ok and type(m1) == 'number' then
@@ -1142,65 +1142,10 @@ local function sync_map_state(me)
         end
     end
 
+    -- Exact world->UV projection is performed natively in C++ from data/map.ini.
+    -- Keep simple (A-O/1-15) grid cell fallback for any uncalibrated zone.
     local player_u, player_v = ref_u, ref_v
     local uv_x, uv_y = 1.0 / 640.0, -1.0 / 640.0
-
-    if has_coords then
-        if map_cal.zone ~= zone_id or map_cal.map_id ~= map_id or not map_cal.valid then
-            local ok2, _, mx2, my2 = pcall(windower.ffxi.get_map_data, px + 10.0, py + 10.0, pz)
-            local sx, sy = 0, 0
-            if ok2 and type(mx2) == 'number' and type(my2) == 'number' then
-                sx = (mx2 - raw_mx) / 10.0
-                sy = (my2 - raw_my) / 10.0
-            end
-            -- Auto-select normalization that matches authoritative (A-1..O-15) grid cell
-            local candidates = {
-                { id = 1, u = (raw_mx + 256.0) / 512.0, v = (raw_my + 256.0) / 512.0, div = 512.0, sgn_y =  1.0 },
-                { id = 2, u = (raw_mx + 256.0) / 512.0, v = (256.0 - raw_my) / 512.0, div = 512.0, sgn_y = -1.0 },
-                { id = 3, u = raw_mx / 512.0,           v = raw_my / 512.0,           div = 512.0, sgn_y =  1.0 },
-                { id = 4, u = raw_mx / 512.0,           v = 1.0 - raw_my / 512.0,     div = 512.0, sgn_y = -1.0 },
-                { id = 5, u = raw_mx / 256.0,           v = raw_my / 256.0,           div = 256.0, sgn_y =  1.0 },
-            }
-            local best = candidates[1]
-            if has_ref then
-                local best_err = 999
-                for _, c in ipairs(candidates) do
-                    if c.u >= -0.05 and c.u <= 1.05 and c.v >= -0.05 and c.v <= 1.05 then
-                        local err = math.abs(c.u - ref_u) + math.abs(c.v - ref_v)
-                        if err < best_err then
-                            best_err = err
-                            best = c
-                        end
-                    end
-                end
-            end
-            map_cal.zone = zone_id
-            map_cal.map_id = map_id
-            map_cal.mode = best.id
-            if math.abs(sx) > 0.001 then map_cal.uv_x = sx / best.div else map_cal.uv_x = 1.0 / 640.0 end
-            if math.abs(sy) > 0.001 then map_cal.uv_y = (sy * best.sgn_y) / best.div else map_cal.uv_y = -1.0 / 640.0 end
-            map_cal.valid = true
-        end
-
-        if map_cal.mode == 1 then
-            player_u = (raw_mx + 256.0) / 512.0
-            player_v = (raw_my + 256.0) / 512.0
-        elseif map_cal.mode == 2 then
-            player_u = (raw_mx + 256.0) / 512.0
-            player_v = (256.0 - raw_my) / 512.0
-        elseif map_cal.mode == 3 then
-            player_u = raw_mx / 512.0
-            player_v = raw_my / 512.0
-        elseif map_cal.mode == 4 then
-            player_u = raw_mx / 512.0
-            player_v = 1.0 - raw_my / 512.0
-        elseif map_cal.mode == 5 then
-            player_u = raw_mx / 256.0
-            player_v = raw_my / 256.0
-        end
-        uv_x = map_cal.uv_x
-        uv_y = map_cal.uv_y
-    end
 
     quetz.call('set_map_state', {
         zone_id        = zone_id,

@@ -452,20 +452,25 @@ int PayloadInit(const QuetzHostAPI* host, IDirect3DDevice8* device, HWND hwnd) {
             }
         }
 
-        const std::string cache_path = addon_dir.empty() ? std::string() : (addon_dir + "\\data\\map_index.txt");
         std::string xipivot_root;
+        std::string ffxidb_maps_dir;
         if (!addon_dir.empty()) {
             const std::string addons_dir = dirname_of(addon_dir);
             if (!addons_dir.empty()) {
                 xipivot_root = addons_dir + "\\XIPivot\\data\\DATs\\FFXI-Remaster";
+                const std::string windower_root = dirname_of(addons_dir);
+                if (!windower_root.empty()) {
+                    ffxidb_maps_dir = windower_root + "\\plugins\\FFXIDB\\map\\maps";
+                }
             }
         }
 
         ffxi_map::Init(
             device,
             ffxi_root.empty() ? nullptr : ffxi_root.c_str(),
-            cache_path.empty() ? nullptr : cache_path.c_str(),
-            xipivot_root.empty() ? nullptr : xipivot_root.c_str());
+            addon_dir.empty() ? nullptr : addon_dir.c_str(),
+            xipivot_root.empty() ? nullptr : xipivot_root.c_str(),
+            ffxidb_maps_dir.empty() ? nullptr : ffxidb_maps_dir.c_str());
     }
     return 1;
 }

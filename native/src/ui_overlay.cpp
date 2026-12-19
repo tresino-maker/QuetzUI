@@ -163,11 +163,19 @@ bool g_prev_event_pause = false;
 ImVec2 g_last_mouse_pos{ -1.0f, -1.0f };
 double g_last_mouse_move_time = -100.0;
 
-// Persistent Minimap state (M7)
-std::atomic<bool> g_minimap_visible{ false };
-float g_minimap_zoom = 2.2f;
+// Persistent Minimap state (FFXIDB-style radar)
+std::atomic<bool> g_minimap_visible{ true };
+float g_minimap_zoom = 2.5f;
+float g_minimap_size = 216.0f;
 float g_minimap_opacity = 0.90f;
-int g_minimap_dock = 0; // 0 = bottom (left of Party), 1 = right (above Party)
+int g_minimap_dock = 2; // 0 = Left of Party, 1 = Above Party, 2 = Top-Right (FFXIDB), 3 = Free Drag
+float g_minimap_pos_x = -1.0f;
+float g_minimap_pos_y = -1.0f;
+bool g_minimap_circular = true;
+bool g_minimap_rotate = false;
+bool g_minimap_show_pc = true;
+bool g_minimap_show_npc = true;
+bool g_minimap_show_mob = true;
 MapState g_map_state;
 
 void HostLog(const char* msg) {
@@ -1721,7 +1729,7 @@ void RenderMinimap() {
 
     MapState ms;
     std::vector<EntityInfo> entities;
-    float px = 0.0f, py = 0.0f;
+    float px = 0.0f, py = 0.0f, pz = 0.0f;
     uint32_t tid = 0;
     {
         std::lock_guard<std::mutex> lock(g_data_mutex);
@@ -1729,123 +1737,217 @@ void RenderMinimap() {
         entities = g_entities;
         px = g_player_x;
         py = g_player_y;
+        pz = g_player_z;
         tid = EffectiveTargetIdLocked();
     }
     if (ms.zone_id <= 0 && entities.empty()) return;
 
+    // Live 60 FPS exact projection using map.ini (with fallback to Lua state)
+    ffxi_map::MapProjection proj;
+    const bool has_proj = ffxi_map::ProjectPlayer(ms.zone_id, ms.map_id, px, py, pz, proj);
+    const int active_map_id = has_proj ? proj.map_id : ms.map_id;
+    const float player_u = has_proj ? proj.player_u : ms.player_u;
+    const float player_v = has_proj ? proj.player_v : ms.player_v;
+    const float uv_yalm_x = has_proj ? proj.uv_per_yalm_x : ms.uv_per_yalm_x;
+    const float uv_yalm_y = has_proj ? proj.uv_per_yalm_y : ms.uv_per_yalm_y;
+
     const ImGuiIO& io = ImGui::GetIO();
-    const float map_sz = 206.0f;
-    const float win_w = 222.0f;
-    float ax = io.DisplaySize.x - 540.0f - 20.0f - 16.0f;
-    float ay = io.DisplaySize.y - 24.0f;
-    if (g_minimap_dock == 1) {
-        // Above party list on right edge
-        ax = io.DisplaySize.x - 20.0f;
-        ay = io.DisplaySize.y - 24.0f - 390.0f;
+    const float map_sz = std::max(140.0f, std::min(360.0f, g_minimap_size));
+    const float pad = 6.0f;
+    const float win_sz = map_sz + pad * 2.0f;
+    const float radius = map_sz * 0.5f;
+
+    ImVec2 anchor(io.DisplaySize.x - 18.0f, 18.0f);
+    ImVec2 pivot(1.0f, 0.0f);
+    if (g_minimap_dock == 0) {
+        anchor = ImVec2(io.DisplaySize.x - 540.0f - 20.0f - 16.0f, io.DisplaySize.y - 24.0f);
+        pivot = ImVec2(1.0f, 1.0f);
+    } else if (g_minimap_dock == 1) {
+        anchor = ImVec2(io.DisplaySize.x - 20.0f, io.DisplaySize.y - 24.0f - 390.0f);
+        pivot = ImVec2(1.0f, 1.0f);
+    } else if (g_minimap_dock == 3 && g_minimap_pos_x >= 0.0f && g_minimap_pos_y >= 0.0f) {
+        anchor = ImVec2(std::min(io.DisplaySize.x - 40.0f, std::max(0.0f, g_minimap_pos_x)),
+                        std::min(io.DisplaySize.y - 40.0f, std::max(0.0f, g_minimap_pos_y)));
+        pivot = ImVec2(0.0f, 0.0f);
     }
 
-    ImGui::SetNextWindowPos(ImVec2(ax, ay), ImGuiCond_Always, ImVec2(1.0f, 1.0f));
-    ImGui::SetNextWindowSize(ImVec2(win_w, 0.0f), ImGuiCond_Always);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(7.0f, 6.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 4.0f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.36f, 0.56f, 0.80f, 0.85f));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.05f, 0.07f, 0.11f, g_minimap_opacity));
+    ImGui::SetNextWindowPos(anchor, ImGuiCond_Always, pivot);
+    ImGui::SetNextWindowSize(ImVec2(win_sz, win_sz), ImGuiCond_Always);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
 
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
-                                   ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize |
+                                   ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar |
+                                   ImGuiWindowFlags_NoScrollWithMouse |
                                    ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing;
 
     if (ImGui::Begin("##QuetzMinimap", nullptr, flags)) {
-        // Compact top bar: zone position + Map button
-        char hdr[48];
-        if (!ms.pos_text.empty()) {
-            std::snprintf(hdr, sizeof(hdr), "%s", ms.pos_text.c_str());
-        } else if (!ms.zone_name.empty()) {
-            std::snprintf(hdr, sizeof(hdr), "%.14s", ms.zone_name.c_str());
-        } else {
-            std::snprintf(hdr, sizeof(hdr), "Zone %d", ms.zone_id);
-        }
-        ImGui::TextColored(ImVec4(0.55f, 0.86f, 1.0f, 1.0f), "%s", hdr);
-        ImGui::SameLine(win_w - 86.0f);
-        if (ImGui::SmallButton("-##MmZmDn")) g_minimap_zoom = std::max(1.0f, g_minimap_zoom - 0.35f);
-        ImGui::SameLine();
-        if (ImGui::SmallButton("+##MmZmUp")) g_minimap_zoom = std::min(4.0f, g_minimap_zoom + 0.35f);
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Map")) ui_main_menu::OpenPanel("map");
-
-        const ImVec2 p0 = ImGui::GetCursorScreenPos();
+        const ImVec2 win_pos = ImGui::GetWindowPos();
+        const ImVec2 p0(win_pos.x + pad, win_pos.y + pad);
         const ImVec2 p1(p0.x + map_sz, p0.y + map_sz);
+        const ImVec2 ctr(p0.x + radius, p0.y + radius);
         ImDrawList* dl = ImGui::GetWindowDrawList();
 
-        dl->PushClipRect(p0, p1, true);
-        dl->AddRectFilled(p0, p1, IM_COL32(10, 15, 24, 235), 4.0f);
+        // Reserve interactive area first (drag, scroll zoom, click dot, double-click -> Full Map)
+        ImGui::SetCursorScreenPos(p0);
+        ImGui::InvisibleButton("##MmCanvas", ImVec2(map_sz, map_sz));
+        const bool hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenBlockedByActiveItem);
+        const bool canvas_clicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
+        if (hovered) {
+            if (io.MouseWheel != 0.0f) {
+                g_minimap_zoom = std::max(1.0f, std::min(8.0f, g_minimap_zoom + io.MouseWheel * 0.35f));
+            }
+            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                ui_main_menu::OpenPanel("map");
+            }
+            if (ImGui::IsMouseDragging(ImGuiMouseButton_Left, 4.0f)) {
+                g_minimap_dock = 3;
+                g_minimap_pos_x = win_pos.x + io.MouseDelta.x;
+                g_minimap_pos_y = win_pos.y + io.MouseDelta.y;
+            }
+        }
+
+        const int alpha_u8 = static_cast<int>(std::max(0.25f, std::min(1.0f, g_minimap_opacity)) * 255.0f);
+        const float half_span = 0.5f / std::max(1.0f, g_minimap_zoom);
+        const float fx = std::cos(ms.heading);
+        const float fy = -std::sin(ms.heading);
+        const float rx = -fy;
+        const float ry = fx;
 
         int tw = 0, th = 0;
-        void* tex = ffxi_map::GetMapTexture(ms.zone_id, ms.map_id, &tw, &th);
-        const float half_span = 0.5f / std::max(1.0f, g_minimap_zoom);
-        const float u0 = ms.player_u - half_span;
-        const float v0 = ms.player_v - half_span;
-        const float u1 = ms.player_u + half_span;
-        const float v1 = ms.player_v + half_span;
+        void* tex = ffxi_map::GetMapTexture(ms.zone_id, active_map_id, &tw, &th);
+        const ImU32 map_tint = IM_COL32(255, 255, 255, alpha_u8);
+        const ImU32 bg_col = IM_COL32(10, 15, 24, std::min(245, alpha_u8));
 
-        if (tex) {
-            dl->AddImage(reinterpret_cast<ImTextureID>(tex), p0, p1,
-                         ImVec2(u0, v0), ImVec2(u1, v1),
-                         IM_COL32(255, 255, 255, static_cast<int>(g_minimap_opacity * 255.0f)));
-        } else {
-            // Clean tactical radar rings fallback
-            const ImVec2 ctr(p0.x + map_sz * 0.5f, p0.y + map_sz * 0.5f);
-            const float px_per_yalm = map_sz / (100.0f / std::max(1.0f, g_minimap_zoom * 0.5f));
-            for (float r_y : { 15.0f, 30.0f, 50.0f }) {
-                dl->AddCircle(ctr, r_y * px_per_yalm, IM_COL32(75, 115, 155, 95), 40, 1.0f);
+        if (g_minimap_circular) {
+            // Subtle outer shadow bezel
+            dl->AddCircleFilled(ctr, radius + 3.0f, IM_COL32(0, 0, 0, 165), 48);
+            dl->AddCircleFilled(ctr, radius, bg_col, 48);
+
+            if (tex) {
+                constexpr int kSegs = 48;
+                constexpr float kTwoPi = 6.28318530718f;
+                dl->PushTextureID(reinterpret_cast<ImTextureID>(tex));
+                const ImDrawIdx base_idx = static_cast<ImDrawIdx>(dl->_VtxCurrentIdx);
+                dl->PrimReserve(kSegs * 3, kSegs + 1);
+                dl->PrimWriteVtx(ctr, ImVec2(player_u, player_v), map_tint);
+                for (int i = 0; i < kSegs; ++i) {
+                    const float a = (static_cast<float>(i) / static_cast<float>(kSegs)) * kTwoPi;
+                    const float ca = std::cos(a);
+                    const float sa = std::sin(a);
+                    const ImVec2 pos(ctr.x + ca * radius, ctr.y + sa * radius);
+                    float du = ca * half_span;
+                    float dv = sa * half_span;
+                    if (g_minimap_rotate) {
+                        const float rdu = (rx * ca - fx * sa) * half_span;
+                        const float rdv = (ry * ca - fy * sa) * half_span;
+                        du = rdu;
+                        dv = rdv;
+                    }
+                    dl->PrimWriteVtx(pos, ImVec2(player_u + du, player_v + dv), map_tint);
+                }
+                for (int i = 0; i < kSegs; ++i) {
+                    dl->PrimWriteIdx(base_idx);
+                    dl->PrimWriteIdx(static_cast<ImDrawIdx>(base_idx + 1 + i));
+                    dl->PrimWriteIdx(static_cast<ImDrawIdx>(base_idx + 1 + ((i + 1) % kSegs)));
+                }
+                dl->PopTextureID();
+            } else {
+                const float px_per_yalm = map_sz / (100.0f / std::max(1.0f, g_minimap_zoom * 0.5f));
+                for (float r_y : { 15.0f, 30.0f, 50.0f }) {
+                    const float rr = r_y * px_per_yalm;
+                    if (rr < radius) dl->AddCircle(ctr, rr, IM_COL32(75, 125, 175, 95), 40, 1.0f);
+                }
+                dl->AddLine(ImVec2(ctr.x - radius, ctr.y), ImVec2(ctr.x + radius, ctr.y), IM_COL32(75, 125, 175, 70), 1.0f);
+                dl->AddLine(ImVec2(ctr.x, ctr.y - radius), ImVec2(ctr.x, ctr.y + radius), IM_COL32(75, 125, 175, 70), 1.0f);
             }
-            dl->AddLine(ImVec2(p0.x, ctr.y), ImVec2(p1.x, ctr.y), IM_COL32(75, 115, 155, 70), 1.0f);
-            dl->AddLine(ImVec2(ctr.x, p0.y), ImVec2(ctr.x, p1.y), IM_COL32(75, 115, 155, 70), 1.0f);
+        } else {
+            dl->PushClipRect(p0, p1, true);
+            dl->AddRectFilled(p0, p1, bg_col, 4.0f);
+            if (tex) {
+                if (!g_minimap_rotate) {
+                    dl->AddImage(reinterpret_cast<ImTextureID>(tex), p0, p1,
+                                 ImVec2(player_u - half_span, player_v - half_span),
+                                 ImVec2(player_u + half_span, player_v + half_span),
+                                 map_tint);
+                } else {
+                    const float corners[4][2] = { { -1.0f, -1.0f }, { 1.0f, -1.0f }, { 1.0f, 1.0f }, { -1.0f, 1.0f } };
+                    ImVec2 uvs[4];
+                    for (int k = 0; k < 4; ++k) {
+                        const float sx = corners[k][0];
+                        const float sy = corners[k][1];
+                        uvs[k] = ImVec2(player_u + (rx * sx - fx * sy) * half_span,
+                                        player_v + (ry * sx - fy * sy) * half_span);
+                    }
+                    dl->AddImageQuad(reinterpret_cast<ImTextureID>(tex),
+                                     p0, ImVec2(p1.x, p0.y), p1, ImVec2(p0.x, p1.y),
+                                     uvs[0], uvs[1], uvs[2], uvs[3], map_tint);
+                }
+            } else {
+                const float px_per_yalm = map_sz / (100.0f / std::max(1.0f, g_minimap_zoom * 0.5f));
+                for (float r_y : { 15.0f, 30.0f, 50.0f }) {
+                    dl->AddCircle(ctr, r_y * px_per_yalm, IM_COL32(75, 125, 175, 95), 40, 1.0f);
+                }
+                dl->AddLine(ImVec2(p0.x, ctr.y), ImVec2(p1.x, ctr.y), IM_COL32(75, 125, 175, 70), 1.0f);
+                dl->AddLine(ImVec2(ctr.x, p0.y), ImVec2(ctr.x, p1.y), IM_COL32(75, 125, 175, 70), 1.0f);
+            }
+            dl->PopClipRect();
         }
 
-        // Convert world (x, y) to minimap pixel coordinates
         auto world_to_mm = [&](float ex, float ey) -> ImVec2 {
-            const float du = (ex - px) * ms.uv_per_yalm_x;
-            const float dv = (ey - py) * ms.uv_per_yalm_y;
-            const float sx = p0.x + (0.5f + du / (2.0f * half_span)) * map_sz;
-            const float sy = p0.y + (0.5f + dv / (2.0f * half_span)) * map_sz;
-            return ImVec2(sx, sy);
+            const float du = (ex - px) * uv_yalm_x;
+            const float dv = (ey - py) * uv_yalm_y;
+            float ox = (du / half_span) * radius;
+            float oy = (dv / half_span) * radius;
+            if (g_minimap_rotate) {
+                const float rox = ox * rx + oy * ry;
+                const float roy = -(ox * fx + oy * fy);
+                ox = rox;
+                oy = roy;
+            }
+            return ImVec2(ctr.x + ox, ctr.y + oy);
         };
 
-        // Reserve clickable canvas area
-        ImGui::InvisibleButton("##MmCanvas", ImVec2(map_sz, map_sz));
-        const bool canvas_clicked = ImGui::IsItemClicked(ImGuiMouseButton_Left);
-        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-            ui_main_menu::OpenPanel("map");
-        }
+        // Entity dots (layer-filtered + floor-filtered via map.ini AABBs)
         const ImVec2 mouse_pos = io.MousePos;
         uint32_t click_id = 0;
         float best_d2 = 10.0f * 10.0f;
+        const float max_r2 = (radius - 4.0f) * (radius - 4.0f);
 
-        // Entity dots
         for (const auto& e : entities) {
             if (e.kind == EntityKind::Self) continue;
-            ImVec2 pt = world_to_mm(e.x, e.y);
-            if (pt.x < p0.x - 4.0f || pt.x > p1.x + 4.0f || pt.y < p0.y - 4.0f || pt.y > p1.y + 4.0f) continue;
+            if ((e.kind == EntityKind::Party || e.kind == EntityKind::Player) && !g_minimap_show_pc) continue;
+            if (e.kind == EntityKind::Npc && !g_minimap_show_npc) continue;
+            if (e.kind == EntityKind::Enemy && !g_minimap_show_mob) continue;
+            if (!ffxi_map::IsEntityOnMap(ms.zone_id, active_map_id, e.x, e.y, e.z, pz)) continue;
 
-            ImU32 col = IM_COL32(140, 225, 140, 240);
-            float rad = 3.2f;
-            if (e.kind == EntityKind::Party) { col = IM_COL32(85, 225, 255, 255); rad = 3.8f; }
+            const ImVec2 pt = world_to_mm(e.x, e.y);
+            if (g_minimap_circular) {
+                const float dx = pt.x - ctr.x;
+                const float dy = pt.y - ctr.y;
+                if (dx * dx + dy * dy > max_r2) continue;
+            } else {
+                if (pt.x < p0.x + 3.0f || pt.x > p1.x - 3.0f || pt.y < p0.y + 3.0f || pt.y > p1.y - 3.0f) continue;
+            }
+
+            ImU32 col = IM_COL32(130, 232, 130, 245);
+            float rad = 3.0f;
+            if (e.kind == EntityKind::Party) { col = IM_COL32(80, 225, 255, 255); rad = 3.8f; }
             else if (e.kind == EntityKind::Enemy) {
-                col = (e.claim_id != 0) ? IM_COL32(255, 145, 55, 255) : IM_COL32(255, 82, 82, 245);
-                rad = 3.5f;
+                col = (e.claim_id != 0) ? IM_COL32(255, 165, 50, 255) : IM_COL32(255, 78, 78, 250);
+                rad = 3.4f;
             } else if (e.kind == EntityKind::Player) {
-                col = IM_COL32(220, 228, 245, 220);
+                col = IM_COL32(225, 235, 255, 230);
                 rad = 2.8f;
             }
 
-            dl->AddCircleFilled(pt, rad + 1.0f, IM_COL32(0, 0, 0, 200), 10);
+            dl->AddCircleFilled(pt, rad + 1.1f, IM_COL32(0, 0, 0, 215), 10);
             dl->AddCircleFilled(pt, rad, col, 10);
             if (tid != 0 && e.id == tid) {
-                const float pulse = 6.0f + 1.5f * std::sin(static_cast<float>(ImGui::GetTime() * 5.0));
+                const float pulse = 6.2f + 1.4f * std::sin(static_cast<float>(ImGui::GetTime() * 5.0));
                 dl->AddCircle(pt, pulse, IM_COL32(255, 232, 75, 255), 16, 1.8f);
             }
-
             if (canvas_clicked) {
                 const float dx = mouse_pos.x - pt.x;
                 const float dy = mouse_pos.y - pt.y;
@@ -1855,29 +1957,80 @@ void RenderMinimap() {
         }
         if (click_id != 0) QueueLockTarget(click_id);
 
-        // Player directional arrow at center
-        const ImVec2 pc(p0.x + map_sz * 0.5f, p0.y + map_sz * 0.5f);
-        const float fwd_x = std::cos(ms.heading);
-        const float fwd_y = -std::sin(ms.heading);
-        const float rgt_x = -fwd_y;
-        const float rgt_y = fwd_x;
-        const ImVec2 tip(pc.x + fwd_x * 7.5f, pc.y + fwd_y * 7.5f);
-        const ImVec2 b_l(pc.x - fwd_x * 5.0f + rgt_x * 4.5f, pc.y - fwd_y * 5.0f + rgt_y * 4.5f);
-        const ImVec2 b_r(pc.x - fwd_x * 5.0f - rgt_x * 4.5f, pc.y - fwd_y * 5.0f - rgt_y * 4.5f);
+        // Player facing chevron at center
+        const float afx = g_minimap_rotate ? 0.0f : fx;
+        const float afy = g_minimap_rotate ? -1.0f : fy;
+        const float arx = g_minimap_rotate ? 1.0f : rx;
+        const float ary = g_minimap_rotate ? 0.0f : ry;
+        const ImVec2 tip(ctr.x + afx * 8.0f, ctr.y + afy * 8.0f);
+        const ImVec2 b_l(ctr.x - afx * 5.5f + arx * 4.8f, ctr.y - afy * 5.5f + ary * 4.8f);
+        const ImVec2 b_r(ctr.x - afx * 5.5f - arx * 4.8f, ctr.y - afy * 5.5f - ary * 4.8f);
         dl->AddTriangleFilled(tip, b_l, b_r, IM_COL32(255, 255, 255, 255));
-        dl->AddTriangle(tip, b_l, b_r, IM_COL32(10, 14, 22, 255), 1.4f);
+        dl->AddTriangle(tip, b_l, b_r, IM_COL32(10, 14, 22, 255), 1.5f);
 
-        // Rim compass labels
-        AddTextOutlined(dl, ImVec2(p0.x + map_sz * 0.5f - 4.0f, p0.y + 2.0f), IM_COL32(205, 225, 255, 220), "N");
-        AddTextOutlined(dl, ImVec2(p0.x + map_sz * 0.5f - 4.0f, p1.y - 15.0f), IM_COL32(160, 180, 210, 175), "S");
-        AddTextOutlined(dl, ImVec2(p0.x + 3.0f, p0.y + map_sz * 0.5f - 7.0f), IM_COL32(160, 180, 210, 175), "W");
-        AddTextOutlined(dl, ImVec2(p1.x - 11.0f, p0.y + map_sz * 0.5f - 7.0f), IM_COL32(160, 180, 210, 175), "E");
+        // Crisp rim bezel & compass labels
+        if (g_minimap_circular) {
+            dl->AddCircle(ctr, radius, IM_COL32(115, 175, 235, 215), 48, 2.0f);
+            dl->AddCircle(ctr, radius + 2.0f, IM_COL32(12, 18, 28, 210), 48, 1.5f);
+        } else {
+            dl->AddRect(p0, p1, IM_COL32(115, 175, 235, 215), 4.0f, 0, 1.8f);
+        }
 
-        dl->PopClipRect();
-        dl->AddRect(p0, p1, IM_COL32(105, 155, 215, 200), 4.0f, 0, 1.5f);
+        const char* c_lbl[4] = { "N", "E", "S", "W" };
+        const float c_dir[4][2] = { { 0.0f, -1.0f }, { 1.0f, 0.0f }, { 0.0f, 1.0f }, { -1.0f, 0.0f } };
+        for (int i = 0; i < 4; ++i) {
+            float ox = c_dir[i][0];
+            float oy = c_dir[i][1];
+            if (g_minimap_rotate) {
+                const float rox = ox * rx + oy * ry;
+                const float roy = -(ox * fx + oy * fy);
+                ox = rox;
+                oy = roy;
+            }
+            const float rr = g_minimap_circular ? (radius - 9.0f) : (radius - 10.0f);
+            const ImVec2 lp(ctr.x + ox * rr - 3.5f, ctr.y + oy * rr - 6.5f);
+            const ImU32 lcol = (i == 0) ? IM_COL32(255, 225, 125, 245) : IM_COL32(195, 218, 245, 200);
+            AddTextOutlined(dl, lp, lcol, c_lbl[i]);
+        }
+
+        // Compact position pill at bottom center of rim
+        char pos_lbl[32];
+        if (!ms.pos_text.empty()) {
+            std::snprintf(pos_lbl, sizeof(pos_lbl), "%s", ms.pos_text.c_str());
+        } else if (!ms.zone_name.empty()) {
+            std::snprintf(pos_lbl, sizeof(pos_lbl), "%.12s", ms.zone_name.c_str());
+        } else {
+            std::snprintf(pos_lbl, sizeof(pos_lbl), "Zone %d", ms.zone_id);
+        }
+        const ImVec2 tsz = ImGui::CalcTextSize(pos_lbl);
+        const ImVec2 pill_c(ctr.x, p1.y - 8.0f);
+        dl->AddRectFilled(ImVec2(pill_c.x - tsz.x * 0.5f - 6.0f, pill_c.y - tsz.y * 0.5f - 2.0f),
+                          ImVec2(pill_c.x + tsz.x * 0.5f + 6.0f, pill_c.y + tsz.y * 0.5f + 2.0f),
+                          IM_COL32(8, 12, 20, 215), 6.0f);
+        dl->AddRect(ImVec2(pill_c.x - tsz.x * 0.5f - 6.0f, pill_c.y - tsz.y * 0.5f - 2.0f),
+                    ImVec2(pill_c.x + tsz.x * 0.5f + 6.0f, pill_c.y + tsz.y * 0.5f + 2.0f),
+                    IM_COL32(95, 145, 205, 175), 6.0f, 0, 1.0f);
+        dl->AddText(ImVec2(pill_c.x - tsz.x * 0.5f, pill_c.y - tsz.y * 0.5f),
+                    IM_COL32(180, 228, 255, 255), pos_lbl);
+
+        // Hover-only micro control strip at top
+        if (hovered || ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) {
+            ImGui::SetCursorScreenPos(ImVec2(ctr.x - 56.0f, p0.y + 18.0f));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(4.0f, 1.0f));
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.10f, 0.16f, 0.85f));
+            if (ImGui::SmallButton("-##MmZmDn")) g_minimap_zoom = std::max(1.0f, g_minimap_zoom - 0.5f);
+            ImGui::SameLine(0.0f, 2.0f);
+            if (ImGui::SmallButton("+##MmZmUp")) g_minimap_zoom = std::min(8.0f, g_minimap_zoom + 0.5f);
+            ImGui::SameLine(0.0f, 2.0f);
+            if (ImGui::SmallButton(g_minimap_circular ? "[]##MmShp" : "O##MmShp")) g_minimap_circular = !g_minimap_circular;
+            ImGui::SameLine(0.0f, 2.0f);
+            if (ImGui::SmallButton("Map##MmFull")) ui_main_menu::OpenPanel("map");
+            ImGui::PopStyleColor();
+            ImGui::PopStyleVar();
+        }
     }
     ImGui::End();
-    ImGui::PopStyleColor(2);
+    ImGui::PopStyleColor();
     ImGui::PopStyleVar(2);
 }
 
@@ -2027,25 +2180,43 @@ void RenderDiagnosticsWindow() {
             bool mm = g_minimap_visible.load(std::memory_order_relaxed);
             if (ImGui::Checkbox("Show Minimap [F4]", &mm)) g_minimap_visible.store(mm, std::memory_order_relaxed);
             ImGui::SameLine();
+            ImGui::Checkbox("Circle", &g_minimap_circular);
+            ImGui::SameLine();
+            ImGui::Checkbox("Rotate", &g_minimap_rotate);
+            ImGui::SameLine();
+            ImGui::Checkbox("PC", &g_minimap_show_pc);
+            ImGui::SameLine();
+            ImGui::Checkbox("NPC", &g_minimap_show_npc);
+            ImGui::SameLine();
+            ImGui::Checkbox("Mob", &g_minimap_show_mob);
+
+            ImGui::RadioButton("Top-Right", &g_minimap_dock, 2);
+            ImGui::SameLine();
             ImGui::RadioButton("Left of Party", &g_minimap_dock, 0);
             ImGui::SameLine();
             ImGui::RadioButton("Above Party", &g_minimap_dock, 1);
-            ImGui::SetNextItemWidth(140.0f);
-            ImGui::SliderFloat("Minimap Zoom", &g_minimap_zoom, 1.0f, 4.0f, "%.1fx");
+            ImGui::SameLine();
+            ImGui::RadioButton("Free Drag", &g_minimap_dock, 3);
+
+            ImGui::SetNextItemWidth(130.0f);
+            ImGui::SliderFloat("Size##MmSz", &g_minimap_size, 140.0f, 360.0f, "%.0fpx");
             ImGui::SameLine();
             ImGui::SetNextItemWidth(120.0f);
-            ImGui::SliderFloat("Opacity", &g_minimap_opacity, 0.35f, 1.0f, "%.2f");
+            ImGui::SliderFloat("Zoom##MmZm", &g_minimap_zoom, 1.0f, 8.0f, "%.1fx");
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(100.0f);
+            ImGui::SliderFloat("Alpha##MmOp", &g_minimap_opacity, 0.30f, 1.0f, "%.2f");
             {
                 MapState ms_d;
                 {
                     std::lock_guard<std::mutex> lock(g_data_mutex);
                     ms_d = g_map_state;
                 }
-                ImGui::TextDisabled("Map: %s | z=%d m=%d %s | raw=(%.1f, %.1f) | %s",
+                const bool has_tex = (ffxi_map::GetMapTexture(ms_d.zone_id, ms_d.map_id) != nullptr);
+                ImGui::TextDisabled("Map: %s | z=%d m=%d %s | src=%s",
                                     ffxi_map::GetStatusText().c_str(),
                                     ms_d.zone_id, ms_d.map_id, ms_d.pos_text.c_str(),
-                                    ms_d.raw_mx, ms_d.raw_my,
-                                    ffxi_map::GetMapTexture(ms_d.zone_id, ms_d.map_id) ? "tex=OK" : "tex=Radar");
+                                    has_tex ? ffxi_map::GetCurrentMapSource() : "Radar");
             }
         }
 

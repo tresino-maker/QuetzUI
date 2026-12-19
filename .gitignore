@@ -11,6 +11,9 @@ libs/_QuetzUI_ui_active_*.dll
 data/quetzui.log
 data/map_index.txt
 
+# Downloaded community map packs (run install_maps.ps1 to download locally)
+data/maps/
+
 # Personal user config / saved gear sets
 data/bars.lua
 data/main_menu.lua
