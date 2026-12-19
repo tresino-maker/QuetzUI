@@ -1377,11 +1377,13 @@ void RenderMacroPanel() {
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.0f);
     }
     if (g_macro_request_kbd_focus == 0) {
+        ImGui::SetWindowFocus();
         ImGui::SetKeyboardFocusHere();
         g_macro_request_kbd_focus = -1;
     }
     if (ImGui::InputText("Label##MacroLbl", g_macro_label, sizeof(g_macro_label), ImGuiInputTextFlags_EnterReturnsTrue)) {
         g_macro_ed_cursor = 1;
+        g_macro_request_kbd_focus = 1;
     }
     const bool lbl_active = ImGui::IsItemActive();
     if (ImGui::IsItemClicked()) { g_macro_focus_editor = true; g_macro_ed_cursor = 0; }
@@ -1394,11 +1396,13 @@ void RenderMacroPanel() {
         ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.0f);
     }
     if (g_macro_request_kbd_focus == 1) {
+        ImGui::SetWindowFocus();
         ImGui::SetKeyboardFocusHere();
         g_macro_request_kbd_focus = -1;
     }
     if (ImGui::InputText("Command##MacroCmd", g_macro_cmd, sizeof(g_macro_cmd), ImGuiInputTextFlags_EnterReturnsTrue)) {
         g_macro_ed_cursor = 2;
+        g_macro_request_kbd_focus = -1;
     }
     const bool cmd_active = ImGui::IsItemActive();
     if (ImGui::IsItemClicked()) { g_macro_focus_editor = true; g_macro_ed_cursor = 1; }
@@ -1765,7 +1769,11 @@ void SetMenuItems(const std::vector<ui_overlay::MainMenuItem>& items) {
 void Toggle() {
     const bool next = !g_open.load(std::memory_order_relaxed);
     g_open.store(next, std::memory_order_relaxed);
-    if (next && g_active_panel == Panel::Equipment) {
+    if (!next) {
+        g_macro_typing = false;
+        g_macro_request_kbd_focus = -1;
+        g_macro_clear_active = false;
+    } else if (g_active_panel == Panel::Equipment) {
         ui_overlay::PushCommand("quetz refreshequip");
     }
 }
@@ -1806,10 +1814,24 @@ void OpenPanel(const char* panel_id) {
 
 void Close() {
     g_open.store(false, std::memory_order_relaxed);
+    g_macro_typing = false;
+    g_macro_request_kbd_focus = -1;
+    g_macro_clear_active = false;
 }
 
 bool IsOpen() {
     return g_open.load(std::memory_order_relaxed);
+}
+
+bool IsTextInputActive() {
+    return g_open.load(std::memory_order_relaxed) &&
+           g_active_panel == Panel::Macros &&
+           (g_macro_typing || g_macro_request_kbd_focus >= 0);
+}
+
+void CancelTextInput() {
+    g_macro_clear_active = true;
+    g_macro_request_kbd_focus = -1;
 }
 
 void HandleGamepadInput(WORD pressed, WORD hold_dpad, WORD confirm_btn, WORD cancel_btn) {

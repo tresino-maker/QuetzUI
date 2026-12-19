@@ -23,6 +23,8 @@ void Toggle();
 void OpenPanel(const char* panel_id);
 void Close();
 bool IsOpen();
+bool IsTextInputActive();
+void CancelTextInput();
 
 void HandleGamepadInput(WORD pressed, WORD hold_dpad, WORD confirm_btn, WORD cancel_btn);
 void Render();

@@ -2,11 +2,15 @@
 #include "imgui_impl_dx8.h"
 #include "ffxi_map.h"
 #include "ui_overlay.h"
+#include "ui_main_menu.h"
 
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "imgui_impl_win32.h"
 
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstring>
 #include <string>
@@ -50,6 +54,172 @@ struct LuaAPI {
 LuaAPI g_lua;
 const QuetzHostAPI* g_host = nullptr;
 bool g_imgui_ready = false;
+HWND g_hwnd = nullptr;
+std::atomic<bool> g_text_input_active{ false };
+std::atomic<bool> g_cancel_active_text{ false };
+
+double SteadyNowSec() {
+    using clock = std::chrono::steady_clock;
+    static const auto kStart = clock::now();
+    return std::chrono::duration<double>(clock::now() - kStart).count();
+}
+
+bool IsPrintableTypingVk(int vk) {
+    if (vk == VK_SPACE) return true;
+    if (vk >= '0' && vk <= '9') return true;
+    if (vk >= 'A' && vk <= 'Z') return true;
+    if (vk >= VK_NUMPAD0 && vk <= VK_DIVIDE) return true;
+    if (vk >= VK_OEM_1 && vk <= VK_OEM_3) return true;
+    if (vk >= VK_OEM_4 && vk <= VK_OEM_8) return true;
+    if (vk == VK_OEM_PLUS || vk == VK_OEM_COMMA || vk == VK_OEM_MINUS ||
+        vk == VK_OEM_PERIOD || vk == VK_OEM_102) {
+        return true;
+    }
+    return false;
+}
+
+void PollTypingKeyboard() {
+    if (!g_imgui_ready || !ImGui::GetCurrentContext()) return;
+    ImGuiIO& io = ImGui::GetIO();
+
+    struct SpecialVkMap { int vk; ImGuiKey key; };
+    static const SpecialVkMap kSpecialKeys[] = {
+        { VK_BACK,   ImGuiKey_Backspace },
+        { VK_DELETE, ImGuiKey_Delete },
+        { VK_RETURN, ImGuiKey_Enter },
+        { VK_TAB,    ImGuiKey_Tab },
+        { VK_LEFT,   ImGuiKey_LeftArrow },
+        { VK_RIGHT,  ImGuiKey_RightArrow },
+        { VK_UP,     ImGuiKey_UpArrow },
+        { VK_DOWN,   ImGuiKey_DownArrow },
+        { VK_HOME,   ImGuiKey_Home },
+        { VK_END,    ImGuiKey_End },
+    };
+    static const SpecialVkMap kCtrlShortcutKeys[] = {
+        { 'A', ImGuiKey_A },
+        { 'C', ImGuiKey_C },
+        { 'V', ImGuiKey_V },
+        { 'X', ImGuiKey_X },
+        { 'Z', ImGuiKey_Z },
+    };
+
+    static bool s_was_active = false;
+    static bool s_prev_down[256] = {};
+    static double s_hold_start[256] = {};
+    static double s_last_repeat[256] = {};
+    static bool s_special_held[sizeof(kSpecialKeys) / sizeof(kSpecialKeys[0])] = {};
+    static bool s_ctrl_held[sizeof(kCtrlShortcutKeys) / sizeof(kCtrlShortcutKeys[0])] = {};
+
+    const bool active = g_text_input_active.load(std::memory_order_acquire) &&
+                        g_hwnd != nullptr &&
+                        (::GetForegroundWindow() == g_hwnd);
+
+    if (!active) {
+        if (s_was_active) {
+            io.AddKeyEvent(ImGuiMod_Shift, false);
+            io.AddKeyEvent(ImGuiMod_Ctrl, false);
+            io.AddKeyEvent(ImGuiMod_Alt, false);
+            for (size_t i = 0; i < sizeof(kSpecialKeys) / sizeof(kSpecialKeys[0]); ++i) {
+                if (s_special_held[i]) {
+                    io.AddKeyEvent(kSpecialKeys[i].key, false);
+                    s_special_held[i] = false;
+                }
+            }
+            for (size_t i = 0; i < sizeof(kCtrlShortcutKeys) / sizeof(kCtrlShortcutKeys[0]); ++i) {
+                if (s_ctrl_held[i]) {
+                    io.AddKeyEvent(kCtrlShortcutKeys[i].key, false);
+                    s_ctrl_held[i] = false;
+                }
+            }
+            std::memset(s_prev_down, 0, sizeof(s_prev_down));
+            s_was_active = false;
+        }
+        return;
+    }
+
+    if (!s_was_active) {
+        for (int vk = 1; vk < 255; ++vk) {
+            s_prev_down[vk] = (::GetAsyncKeyState(vk) & 0x8000) != 0;
+            s_hold_start[vk] = 0.0;
+            s_last_repeat[vk] = 0.0;
+        }
+        s_was_active = true;
+        return;
+    }
+
+    const bool shift = (::GetAsyncKeyState(VK_SHIFT) & 0x8000) != 0;
+    const bool ctrl  = (::GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+    const bool alt   = (::GetAsyncKeyState(VK_MENU) & 0x8000) != 0;
+    io.AddKeyEvent(ImGuiMod_Shift, shift);
+    io.AddKeyEvent(ImGuiMod_Ctrl, ctrl);
+    io.AddKeyEvent(ImGuiMod_Alt, alt);
+
+    // Escape exits text input while keeping edited text (instead of ImGui reverting).
+    const bool esc_down = (::GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
+    if (esc_down && !s_prev_down[VK_ESCAPE]) {
+        ui_main_menu::CancelTextInput();
+        g_cancel_active_text.store(true, std::memory_order_release);
+    }
+
+    for (size_t i = 0; i < sizeof(kSpecialKeys) / sizeof(kSpecialKeys[0]); ++i) {
+        const int vk = kSpecialKeys[i].vk;
+        const bool down = (::GetAsyncKeyState(vk) & 0x8000) != 0;
+        if (down && !s_prev_down[vk]) {
+            io.AddKeyEvent(kSpecialKeys[i].key, true);
+            s_special_held[i] = true;
+        } else if (!down && s_special_held[i]) {
+            io.AddKeyEvent(kSpecialKeys[i].key, false);
+            s_special_held[i] = false;
+        }
+    }
+
+    for (size_t i = 0; i < sizeof(kCtrlShortcutKeys) / sizeof(kCtrlShortcutKeys[0]); ++i) {
+        const int vk = kCtrlShortcutKeys[i].vk;
+        const bool down = ctrl && !alt && ((::GetAsyncKeyState(vk) & 0x8000) != 0);
+        if (down && !s_ctrl_held[i]) {
+            io.AddKeyEvent(kCtrlShortcutKeys[i].key, true);
+            s_ctrl_held[i] = true;
+        } else if (!down && s_ctrl_held[i]) {
+            io.AddKeyEvent(kCtrlShortcutKeys[i].key, false);
+            s_ctrl_held[i] = false;
+        }
+    }
+
+    const double now = SteadyNowSec();
+    const bool caps = (::GetKeyState(VK_CAPITAL) & 1) != 0;
+    for (int vk = 1; vk < 255; ++vk) {
+        const bool down = (::GetAsyncKeyState(vk) & 0x8000) != 0;
+        const bool prev = s_prev_down[vk];
+
+        if (!ctrl && !alt && IsPrintableTypingVk(vk)) {
+            bool emit = false;
+            if (down && !prev) {
+                emit = true;
+                s_hold_start[vk] = now;
+                s_last_repeat[vk] = now;
+            } else if (down && prev && (now - s_hold_start[vk] >= 0.40) && (now - s_last_repeat[vk] >= 0.045)) {
+                emit = true;
+                s_last_repeat[vk] = now;
+            }
+            if (emit) {
+                BYTE kb[256] = {};
+                if (shift) kb[VK_SHIFT] = 0x80;
+                if (caps)  kb[VK_CAPITAL] = 0x01;
+                kb[vk] = 0x80;
+                WCHAR wbuf[4] = {};
+                const UINT scan = ::MapVirtualKeyA(static_cast<UINT>(vk), MAPVK_VK_TO_VSC);
+                const int n = ::ToUnicode(static_cast<UINT>(vk), scan, kb, wbuf, 4, 0);
+                for (int i = 0; i < n; ++i) {
+                    if (wbuf[i] >= 0x20 && wbuf[i] != 0x7F) {
+                        io.AddInputCharacterUTF16(static_cast<unsigned short>(wbuf[i]));
+                    }
+                }
+            }
+        }
+
+        s_prev_down[vk] = down;
+    }
+}
 
 template <typename T>
 bool LoadSym(HMODULE mod, const char* name, T& out) {
@@ -209,6 +379,9 @@ std::vector<ui_overlay::ActionEntry> ReadActionArray(lua_State* L, int tbl_idx) 
 
 int PayloadInit(const QuetzHostAPI* host, IDirect3DDevice8* device, HWND hwnd) {
     g_host = host;
+    g_hwnd = hwnd;
+    g_text_input_active.store(false, std::memory_order_release);
+    g_cancel_active_text.store(false, std::memory_order_release);
     ui_overlay::SetHostAPI(host);
     if (host && host->controller_set_confirm_is_b) {
         host->controller_set_confirm_is_b(0); // Default A=Confirm, B=Cancel on payload load
@@ -298,6 +471,9 @@ int PayloadInit(const QuetzHostAPI* host, IDirect3DDevice8* device, HWND hwnd) {
 }
 
 void PayloadShutdown() {
+    g_text_input_active.store(false, std::memory_order_release);
+    g_cancel_active_text.store(false, std::memory_order_release);
+    g_hwnd = nullptr;
     ffxi_map::Shutdown();
     ui_overlay::SetPartyFonts({});
     if (g_imgui_ready) {
@@ -317,15 +493,25 @@ void PayloadOnEndScene(IDirect3DDevice8* device) {
     ImGui_ImplDX8_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ui_overlay::UpdateInputFlags();
+    PollTypingKeyboard();
     ImGui::NewFrame();
+    if (g_cancel_active_text.exchange(false, std::memory_order_acq_rel)) {
+        ImGui::ClearActiveID();
+    }
     ui_overlay::Render();
     ImGui::Render();
     ImGui_ImplDX8_RenderDrawData(ImGui::GetDrawData());
 
+    const ImGuiIO& io = ImGui::GetIO();
+    const bool vis = ui_overlay::IsAnyVisible();
+    const bool fg = (g_hwnd && ::GetForegroundWindow() == g_hwnd);
+    const bool text_active = vis && fg && (io.WantTextInput || ui_main_menu::IsTextInputActive());
+    g_text_input_active.store(text_active, std::memory_order_release);
+
     if (g_host && g_host->input_update_capture) {
-        const ImGuiIO& io = ImGui::GetIO();
-        const bool vis = ui_overlay::IsAnyVisible();
-        g_host->input_update_capture(vis ? 1 : 0, (vis && io.WantCaptureMouse) ? 1 : 0, (vis && io.WantCaptureKeyboard) ? 1 : 0);
+        g_host->input_update_capture(vis ? 1 : 0,
+                                     (vis && io.WantCaptureMouse) ? 1 : 0,
+                                     (vis && (io.WantCaptureKeyboard || text_active)) ? 1 : 0);
     }
 }
 
@@ -340,6 +526,10 @@ void PayloadOnResetEnd() {
 int PayloadOnWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, int* out_swallow) {
     if (out_swallow) *out_swallow = 0;
     if (!g_imgui_ready || !ImGui::GetCurrentContext()) return 0;
+    if (g_text_input_active.load(std::memory_order_acquire) && IsKeyMsg(msg)) {
+        if (out_swallow) *out_swallow = 1;
+        return 1;
+    }
     if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, wParam, lParam)) {
         if ((IsMouseMsg(msg) || IsKeyMsg(msg)) && out_swallow) *out_swallow = 1;
         return 1;
@@ -937,6 +1127,10 @@ int PayloadDispatchLua(lua_State* L, const char* fn) {
     }
     if (std::strcmp(fn, "is_target_menu_open") == 0) {
         g_lua.pushboolean(L, ui_overlay::IsTargetMenuOpen() ? 1 : 0);
+        return 1;
+    }
+    if (std::strcmp(fn, "is_text_input_active") == 0) {
+        g_lua.pushboolean(L, g_text_input_active.load(std::memory_order_acquire) ? 1 : 0);
         return 1;
     }
     if (std::strcmp(fn, "poll_commands") == 0) {

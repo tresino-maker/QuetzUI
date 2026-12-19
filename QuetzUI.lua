@@ -37,7 +37,15 @@ local last_buff_sync = 0
 local last_recast_sync = 0
 local last_map_sync = 0
 local gs_active_mode = ''
+local kbd_blocked_by_quetz = false
 local map_cal = { zone = -1, map_id = -1, mode = 0, uv_x = 0, uv_y = 0, valid = false }
+
+local function set_game_kbd_blocked(block)
+    block = not not block
+    if block == kbd_blocked_by_quetz then return end
+    kbd_blocked_by_quetz = block
+    windower.send_command(block and 'keyboard_blockinput 1' or 'keyboard_blockinput 0')
+end
 
 -- Buff timers (0x063 order 0x09 + 0x037 vana_offset) & recast peaks
 local vana_offset = 572662306 + 1009810800
@@ -1569,6 +1577,7 @@ windower.register_event('load', function()
     local ok, info = quetz.init(windower.addon_path)
     if ok then
         native_ready = true
+        windower.send_command('keyboard_blockinput 0')
         say('Loaded: ' .. tostring(info))
         say('F10=QuetzMode | F9=Diag | F8=Pin Bar | F7=Targets | F6=Party | Tab/LB/RB=Target | Enter/Confirm=Actions')
         full_resync()
@@ -1578,6 +1587,8 @@ windower.register_event('load', function()
 end)
 
 windower.register_event('unload', function()
+    set_game_kbd_blocked(false)
+    windower.send_command('keyboard_blockinput 0')
     if native_ready then
         quetz.shutdown()
         native_ready = false
@@ -1785,6 +1796,7 @@ windower.register_event('prerender', function()
     if not native_ready then return end
 
     if quetz.consume_resync() then
+        set_game_kbd_blocked(false)
         full_resync()
         say('UI payload hot-reloaded & state resynced!')
     end
@@ -1797,6 +1809,9 @@ windower.register_event('prerender', function()
             end
         end
     end
+
+    local typing = quetz.call('is_text_input_active') and true or false
+    set_game_kbd_blocked(typing)
 
     local now = os.clock()
     if now - last_player_sync >= 0.1 then
@@ -1859,6 +1874,7 @@ windower.register_event('keyboard', function(dik, pressed)
         say('QuetzUI Mode: ' .. (on and 'ON (native UI hidden, controller intercepted)' or 'OFF (standard UI & pass-through)'))
         return true
     end
+    if quetz.call('is_text_input_active') then return true end
     if dik == DIK_F9 and pressed then
         quetz.toggle()
         return true
