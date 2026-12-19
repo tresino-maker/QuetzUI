@@ -1,0 +1,18 @@
+# Build output
+native/build/
+*.pdb
+*.tmp
+*.bak
+
+# Runtime shadow-copied payload DLLs (generated automatically by _QuetzUI.dll)
+libs/_QuetzUI_ui_active_*.dll
+
+# Machine-specific logs and caches
+data/quetzui.log
+data/map_index.txt
+
+# Personal user config / saved gear sets
+data/bars.lua
+data/main_menu.lua
+data/saved_sets.lua
+data/gs_sets/
