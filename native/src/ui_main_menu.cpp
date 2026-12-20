@@ -132,6 +132,7 @@ std::vector<ui_overlay::MainMenuItem> BuildDefaultMenuItems() {
 }
 
 std::atomic<bool> g_open{ false };
+std::atomic<bool> g_gs_weapons_locked{ false };
 std::mutex g_mutex;
 
 std::vector<ui_overlay::MainMenuItem> g_menu_items = BuildDefaultMenuItems();
@@ -1052,10 +1053,14 @@ void RenderMountsPanel() {
 
 void RenderGearSwapPanel() {
     ui_overlay::GsCommandCatalog cat;
+    std::string main_name, sub_name;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
         cat = g_gs_commands;
+        main_name = g_equipped[0].name;
+        sub_name  = g_equipped[1].name;
     }
+    const bool wlocked = g_gs_weapons_locked.load(std::memory_order_relaxed);
 
     ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1.0f), "%s",
                        cat.source_label.empty() ? "GearSwap" : cat.source_label.c_str());
@@ -1065,6 +1070,30 @@ void RenderGearSwapPanel() {
     }
     ImGui::SameLine(ImGui::GetContentRegionAvail().x - 62.0f);
     if (ImGui::SmallButton("Refresh")) ui_overlay::PushCommand("quetz refreshgs");
+    ImGui::Separator();
+
+    // Main / Sub weapon lock toggle bar
+    if (wlocked) {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.62f, 0.44f, 0.10f, 0.96f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.76f, 0.54f, 0.14f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(1.0f, 0.82f, 0.30f, 1.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1.5f);
+    }
+    if (ImGui::SmallButton(wlocked ? "LOCKED: Main / Sub [X]" : "UNLOCKED: Main / Sub [X]")) {
+        ui_overlay::PushCommand("quetz weaponlock");
+    }
+    if (wlocked) {
+        ImGui::PopStyleVar();
+        ImGui::PopStyleColor(3);
+    }
+    ImGui::SameLine(0.0f, 10.0f);
+    const char* m_disp = main_name.empty() ? "(none)" : main_name.c_str();
+    const char* s_disp = sub_name.empty() ? "(none)" : sub_name.c_str();
+    if (wlocked) {
+        ImGui::TextColored(ImVec4(1.0f, 0.84f, 0.36f, 1.0f), "%s / %s", m_disp, s_disp);
+    } else {
+        ImGui::TextDisabled("%s / %s", m_disp, s_disp);
+    }
     ImGui::Separator();
 
     if (cat.has_stance || cat.has_tier) {
@@ -1091,7 +1120,7 @@ void RenderGearSwapPanel() {
     const int count = static_cast<int>(cat.commands.size());
     if (count > 0) g_gs_cmd_cursor = WrapIndex(g_gs_cmd_cursor, count);
 
-    ImGui::BeginChild("##GsCmdList", ImVec2(0.0f, 250.0f), true);
+    ImGui::BeginChild("##GsCmdList", ImVec2(0.0f, 224.0f), true);
     std::string last_group;
     for (int i = 0; i < count; ++i) {
         const auto& c = cat.commands[i];
@@ -1125,9 +1154,9 @@ void RenderGearSwapPanel() {
     ImGui::EndChild();
 
     if (cat.has_stance || cat.has_tier) {
-        ImGui::TextDisabled("LB: Cycle Stance | RB: Cycle Tier | A: Run | Y/+Bar: Macro | B: Back");
+        ImGui::TextDisabled("LB: Stance | RB: Tier | X: Lock Main/Sub | A: Run | Y/+Bar: Macro | B: Back");
     } else {
-        ImGui::TextDisabled("A/Click: Run | Y/+Bar: Macro | L/R: Page | B: Back");
+        ImGui::TextDisabled("X: Lock Main/Sub | A/Click: Run | Y/+Bar: Macro | L/R: Page | B: Back");
     }
 }
 
@@ -1776,6 +1805,14 @@ void SetGsActiveMode(const std::string& mode) {
     g_gs_commands.active_mode = mode;
 }
 
+void SetGsWeaponsLocked(bool locked) {
+    g_gs_weapons_locked.store(locked, std::memory_order_relaxed);
+}
+
+bool IsGsWeaponsLocked() {
+    return g_gs_weapons_locked.load(std::memory_order_relaxed);
+}
+
 void SetMenuItems(const std::vector<ui_overlay::MainMenuItem>& items) {
     std::lock_guard<std::mutex> lock(g_mutex);
     if (!items.empty()) g_menu_items = items;
@@ -2178,6 +2215,10 @@ void HandleGamepadInput(WORD pressed, WORD hold_dpad, WORD confirm_btn, WORD can
     }
 
     if (g_active_panel == Panel::GearSwap) {
+        if (pressed & kBtnX) {
+            ui_overlay::PushCommand("quetz weaponlock");
+            return;
+        }
         ui_overlay::GsCommandCatalog cat;
         {
             std::lock_guard<std::mutex> lock(g_mutex);
@@ -2453,6 +2494,10 @@ void Render() {
                 default: break;
             }
             ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1.0f), "%s", title);
+            if (g_active_panel == Panel::Equipment && g_gs_weapons_locked.load(std::memory_order_relaxed)) {
+                ImGui::SameLine(0.0f, 14.0f);
+                ImGui::TextColored(ImVec4(1.0f, 0.84f, 0.36f, 1.0f), "[Main/Sub LOCKED]");
+            }
             ImGui::SameLine(panel_w - 58.0f);
             if (ImGui::SmallButton("Back")) g_active_panel = Panel::None;
             ImGui::Separator();

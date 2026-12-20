@@ -17,6 +17,8 @@ void SetMounts(const std::vector<ui_overlay::MountEntry>& mounts);
 void SetGsSetCatalog(const ui_overlay::GsSetCatalog& catalog);
 void SetGsCommands(const ui_overlay::GsCommandCatalog& catalog);
 void SetGsActiveMode(const std::string& mode);
+void SetGsWeaponsLocked(bool locked);
+bool IsGsWeaponsLocked();
 void SetMenuItems(const std::vector<ui_overlay::MainMenuItem>& items);
 
 void Toggle();

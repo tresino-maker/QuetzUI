@@ -2819,6 +2819,10 @@ void SetGsActiveMode(const std::string& mode) {
     ui_main_menu::SetGsActiveMode(mode);
 }
 
+void SetGsWeaponsLocked(bool locked) {
+    ui_main_menu::SetGsWeaponsLocked(locked);
+}
+
 void SetMapState(const MapState& state) {
     std::lock_guard<std::mutex> lock(g_data_mutex);
     g_map_state = state;

@@ -37,7 +37,61 @@ local last_buff_sync = 0
 local last_recast_sync = 0
 local last_map_sync = 0
 local gs_active_mode = ''
+local gs_weapons_locked = false
 local kbd_blocked_by_quetz = false
+
+local function get_equipped_main_sub_names()
+    local main_name, sub_name = '(none)', '(none)'
+    if not (windower.ffxi and windower.ffxi.get_items) then
+        return main_name, sub_name
+    end
+    local ok, all = pcall(windower.ffxi.get_items)
+    local eq = ok and all and all.equipment
+    if not eq then return main_name, sub_name end
+    local function name_for(slot_key)
+        local bag = eq[slot_key .. '_bag']
+        local idx = eq[slot_key]
+        if not bag or not idx or idx <= 0 then return '(none)' end
+        local okb, items = pcall(windower.ffxi.get_items, bag)
+        local entry = okb and items and items[idx]
+        local id = entry and entry.id
+        if id and id > 0 and res.items and res.items[id] and res.items[id].en then
+            return res.items[id].en
+        end
+        return '(none)'
+    end
+    return name_for('main'), name_for('sub')
+end
+
+local function set_gs_weapons_locked(locked, announce)
+    locked = not not locked
+    gs_weapons_locked = locked
+    windower.send_command(locked and 'gs disable main sub' or 'gs enable main sub')
+    if native_ready then
+        quetz.call('set_gs_weapons_locked', locked)
+    end
+    if announce then
+        if locked then
+            local m, s = get_equipped_main_sub_names()
+            say('Main/Sub Lock: LOCKED (' .. m .. ' / ' .. s .. ')')
+        else
+            say('Main/Sub Lock: UNLOCKED')
+        end
+    end
+end
+
+local function toggle_gs_weapons_locked(arg)
+    local a = arg and arg:lower() or 'toggle'
+    local target
+    if a == 'on' or a == 'lock' or a == '1' or a == 'true' then
+        target = true
+    elseif a == 'off' or a == 'unlock' or a == '0' or a == 'false' then
+        target = false
+    else
+        target = not gs_weapons_locked
+    end
+    set_gs_weapons_locked(target, true)
+end
 local map_cal = { zone = -1, map_id = -1, mode = 0, uv_x = 0, uv_y = 0, valid = false }
 
 local function set_game_kbd_blocked(block)
@@ -1410,6 +1464,7 @@ local function full_resync()
     sync_equipment()
     sync_gs_sets()
     sync_gs_commands()
+    quetz.call('set_gs_weapons_locked', gs_weapons_locked)
     sync_mounts()
     sync_buffs()
     sync_recasts()
@@ -1547,6 +1602,8 @@ end)
 windower.register_event('job change', function()
     if native_ready then
         gs_active_mode = ''
+        gs_weapons_locked = false
+        quetz.call('set_gs_weapons_locked', false)
         sync_learned_actions()
         sync_equipment()
         sync_gs_sets()
@@ -1581,6 +1638,13 @@ windower.register_event('incoming text', function(original)
     if job and stance and tier then
         gs_active_mode = stance .. ' | ' .. tier
         quetz.call('set_gs_active_mode', gs_active_mode)
+    end
+    if original:find('All slots enabled', 1, true) then
+        gs_weapons_locked = false
+        quetz.call('set_gs_weapons_locked', false)
+    elseif original:find('All slots disabled', 1, true) then
+        gs_weapons_locked = true
+        quetz.call('set_gs_weapons_locked', true)
     end
 end)
 
@@ -1750,6 +1814,10 @@ windower.register_event('prerender', function()
     if cmds then
         for _, cmd in ipairs(cmds) do
             if cmd and cmd ~= '' then
+                if cmd:lower() == 'gs reload' then
+                    gs_weapons_locked = false
+                    quetz.call('set_gs_weapons_locked', false)
+                end
                 windower.send_command(cmd)
             end
         end
@@ -2025,6 +2093,9 @@ windower.register_event('addon command', function(cmd, ...)
     elseif cmd == 'refreshgs' then
         sync_gs_commands()
         say('Refreshed GearSwap commands')
+
+    elseif cmd == 'weaponlock' or cmd == 'lockweapons' or cmd == 'wlock' then
+        toggle_gs_weapons_locked(args[1])
 
     elseif cmd == 'macros' then
         quetz.call('open_main_panel', 'macros')

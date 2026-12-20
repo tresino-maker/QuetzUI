@@ -780,7 +780,8 @@ function M.build_commands(player)
     end
 
     -- Core GearSwap commands (always available)
-    push_cmd('Core', 'Reload GearSwap',    'gs reload',    'Reload current job GearSwap file')
+    push_cmd('Core', 'Toggle Main/Sub Lock', 'quetz weaponlock', 'Lock or unlock currently equipped Main & Sub slots in GearSwap')
+    push_cmd('Core', 'Reload GearSwap',      'gs reload',        'Reload current job GearSwap file')
     push_cmd('Core', 'Enable All Slots',   'gs enable all','Unlock all equipment slots for GearSwap')
     push_cmd('Core', 'Disable All Slots',  'gs disable all','Lock all equipment slots from GearSwap')
     push_cmd('Core', 'Toggle Show Swaps',  'gs showswaps', 'Toggle swap chat logging')

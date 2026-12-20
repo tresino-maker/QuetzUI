@@ -283,6 +283,7 @@ void SetMounts(const std::vector<MountEntry>& mounts);
 void SetGsSetCatalog(const GsSetCatalog& catalog);
 void SetGsCommands(const GsCommandCatalog& catalog);
 void SetGsActiveMode(const std::string& mode);
+void SetGsWeaponsLocked(bool locked);
 void SetMapState(const MapState& state);
 void SetMinimapVisible(bool visible);
 bool IsMinimapVisible();

@@ -1028,6 +1028,10 @@ int PayloadDispatchLua(lua_State* L, const char* fn) {
         ui_overlay::SetGsActiveMode(m ? m : "");
         return 0;
     }
+    if (std::strcmp(fn, "set_gs_weapons_locked") == 0) {
+        ui_overlay::SetGsWeaponsLocked(g_lua.toboolean(L, 1) != 0);
+        return 0;
+    }
     if (std::strcmp(fn, "set_map_state") == 0) {
         if (!IsTable(L, 1)) return 0;
         ui_overlay::MapState ms;
