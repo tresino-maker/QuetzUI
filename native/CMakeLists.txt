@@ -75,6 +75,7 @@ add_library(_QuetzUI_ui SHARED
     src/payload_main.cpp
     src/imgui_impl_dx8.cpp
     src/ffxi_map.cpp
+    src/ui_assets.cpp
     src/ui_overlay.cpp
     src/ui_main_menu.cpp
     ${IMGUI_SOURCES}

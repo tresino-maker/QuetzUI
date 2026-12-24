@@ -1,6 +1,7 @@
 #include "quetz_abi.h"
 #include "imgui_impl_dx8.h"
 #include "ffxi_map.h"
+#include "ui_assets.h"
 #include "ui_overlay.h"
 #include "ui_main_menu.h"
 
@@ -296,20 +297,31 @@ void ApplyTheme() {
     s.WindowPadding = ImVec2(10.0f, 8.0f);
     s.ItemSpacing = ImVec2(6.0f, 5.0f);
 
+    // Aht Urhgan Imperial Palette: deep lapis-sapphire, burnished antique gold,
+    // warm ivory text, and Astral Candescence turquoise accents.
     ImVec4* c = s.Colors;
-    c[ImGuiCol_WindowBg]       = ImVec4(0.07f, 0.09f, 0.13f, 0.92f);
-    c[ImGuiCol_TitleBg]        = ImVec4(0.09f, 0.13f, 0.20f, 0.95f);
-    c[ImGuiCol_TitleBgActive]  = ImVec4(0.13f, 0.20f, 0.31f, 0.98f);
-    c[ImGuiCol_Border]         = ImVec4(0.28f, 0.42f, 0.62f, 0.60f);
-    c[ImGuiCol_Button]         = ImVec4(0.16f, 0.25f, 0.39f, 0.90f);
-    c[ImGuiCol_ButtonHovered]  = ImVec4(0.24f, 0.38f, 0.58f, 0.95f);
-    c[ImGuiCol_ButtonActive]   = ImVec4(0.18f, 0.48f, 0.72f, 1.00f);
-    c[ImGuiCol_FrameBg]        = ImVec4(0.12f, 0.16f, 0.22f, 0.90f);
-    c[ImGuiCol_FrameBgHovered] = ImVec4(0.18f, 0.25f, 0.35f, 0.95f);
-    c[ImGuiCol_Header]         = ImVec4(0.18f, 0.30f, 0.48f, 0.85f);
-    c[ImGuiCol_HeaderHovered]  = ImVec4(0.24f, 0.40f, 0.62f, 0.90f);
-    c[ImGuiCol_CheckMark]      = ImVec4(0.45f, 0.78f, 1.00f, 1.00f);
-    c[ImGuiCol_NavHighlight]   = ImVec4(0.45f, 0.78f, 1.00f, 1.00f);
+    c[ImGuiCol_Text]             = ImVec4(0.96f, 0.94f, 0.88f, 1.00f);
+    c[ImGuiCol_TextDisabled]     = ImVec4(0.64f, 0.68f, 0.76f, 0.88f);
+    c[ImGuiCol_WindowBg]         = ImVec4(0.05f, 0.08f, 0.14f, 0.93f);
+    c[ImGuiCol_ChildBg]          = ImVec4(0.04f, 0.06f, 0.11f, 0.72f);
+    c[ImGuiCol_PopupBg]          = ImVec4(0.06f, 0.09f, 0.16f, 0.96f);
+    c[ImGuiCol_TitleBg]          = ImVec4(0.08f, 0.11f, 0.18f, 0.96f);
+    c[ImGuiCol_TitleBgActive]    = ImVec4(0.12f, 0.16f, 0.26f, 0.98f);
+    c[ImGuiCol_Border]           = ImVec4(0.76f, 0.60f, 0.28f, 0.75f);
+    c[ImGuiCol_Separator]        = ImVec4(0.72f, 0.56f, 0.26f, 0.48f);
+    c[ImGuiCol_Button]           = ImVec4(0.11f, 0.19f, 0.31f, 0.92f);
+    c[ImGuiCol_ButtonHovered]    = ImVec4(0.22f, 0.34f, 0.48f, 0.96f);
+    c[ImGuiCol_ButtonActive]     = ImVec4(0.16f, 0.48f, 0.54f, 1.00f);
+    c[ImGuiCol_FrameBg]          = ImVec4(0.08f, 0.12f, 0.20f, 0.92f);
+    c[ImGuiCol_FrameBgHovered]   = ImVec4(0.14f, 0.21f, 0.32f, 0.95f);
+    c[ImGuiCol_FrameBgActive]    = ImVec4(0.18f, 0.30f, 0.44f, 0.98f);
+    c[ImGuiCol_Header]           = ImVec4(0.15f, 0.26f, 0.40f, 0.88f);
+    c[ImGuiCol_HeaderHovered]    = ImVec4(0.22f, 0.38f, 0.54f, 0.92f);
+    c[ImGuiCol_HeaderActive]     = ImVec4(0.18f, 0.48f, 0.56f, 0.96f);
+    c[ImGuiCol_CheckMark]        = ImVec4(0.26f, 0.88f, 0.86f, 1.00f);
+    c[ImGuiCol_NavHighlight]     = ImVec4(0.88f, 0.72f, 0.34f, 1.00f);
+    c[ImGuiCol_SliderGrab]       = ImVec4(0.78f, 0.62f, 0.28f, 0.92f);
+    c[ImGuiCol_SliderGrabActive] = ImVec4(0.30f, 0.90f, 0.88f, 1.00f);
 }
 
 std::string GetStr(lua_State* L, int idx, const char* key) {
@@ -370,6 +382,10 @@ std::vector<ui_overlay::ActionEntry> ReadActionArray(lua_State* L, int tbl_idx) 
             e.mp_cost = GetInt(L, idx, "mp_cost");
             e.tp_cost = GetInt(L, idx, "tp_cost");
             e.count = GetInt(L, idx, "count");
+            g_lua.getfield(L, idx, "element");
+            if (g_lua.isnumber(L, -1)) e.element = static_cast<int>(g_lua.tointeger(L, -1));
+            else e.element = -1;
+            Pop(L, 1);
             out.push_back(std::move(e));
         }
         Pop(L, 1);
@@ -475,6 +491,8 @@ int PayloadInit(const QuetzHostAPI* host, IDirect3DDevice8* device, HWND hwnd) {
             addon_dir.empty() ? nullptr : addon_dir.c_str(),
             xipivot_root.empty() ? nullptr : xipivot_root.c_str(),
             ffxidb_maps_dir.empty() ? nullptr : ffxidb_maps_dir.c_str());
+
+        ui_assets::Init(device, addon_dir.empty() ? nullptr : addon_dir.c_str());
     }
     return 1;
 }
@@ -483,6 +501,7 @@ void PayloadShutdown() {
     g_text_input_active.store(false, std::memory_order_release);
     g_cancel_active_text.store(false, std::memory_order_release);
     g_hwnd = nullptr;
+    ui_assets::Shutdown();
     ffxi_map::Shutdown();
     ui_overlay::SetPartyFonts({});
     if (g_imgui_ready) {

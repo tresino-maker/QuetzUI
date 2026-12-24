@@ -1,5 +1,6 @@
 #include "ui_overlay.h"
 #include "ui_main_menu.h"
+#include "ui_assets.h"
 #include "ffxi_map.h"
 
 #include "imgui.h"
@@ -647,6 +648,14 @@ void HandleActionMenuInput(WORD pressed, WORD hold_dpad, WORD confirm_btn, WORD 
     }
 }
 
+inline void DecorateCurrentWindow(ImU32 tint = IM_COL32(255, 245, 224, 248),
+                                  float border = 20.0f, float outset = 4.0f) {
+    const ImVec2 wp = ImGui::GetWindowPos();
+    const ImVec2 ws = ImGui::GetWindowSize();
+    ui_assets::DrawPanelFrame(ImGui::GetWindowDrawList(), wp,
+                              ImVec2(wp.x + ws.x, wp.y + ws.y), tint, border, outset);
+}
+
 void DrawCornerBrackets(ImDrawList* dl, float cx, float cy, float half_w, float half_h, float arm,
                         ImU32 color, float thickness) {
     const float x0 = cx - half_w, y0 = cy - half_h;
@@ -681,10 +690,26 @@ void DrawEntityReticle(ImDrawList* dl, const EntityInfo& e,
 
     if (on_screen) {
         const float dist = std::max(1.0f, e.distance);
-        float base = std::max(22.0f, std::min(64.0f, 62.0f - (dist - 3.0f) * 1.15f));
+        float base = std::max(24.0f, std::min(68.0f, 64.0f - (dist - 3.0f) * 1.15f));
         const float hw = base + pulse;
         const float hh = base * 1.12f + pulse;
-        DrawCornerBrackets(dl, sx, sy, hw, hh, std::max(8.0f, hw * 0.36f), color, is_preview ? 1.8f : 2.8f);
+        if (ui_assets::HasAsset(ui_assets::AssetId::Reticle)) {
+            ImU32 ret_tint = IM_COL32(255, 246, 224, alpha);
+            if (is_preview) {
+                ret_tint = IM_COL32(225, 240, 255, 145);
+            } else if (e.kind == EntityKind::Enemy) {
+                ret_tint = IM_COL32(255, 168, 128, alpha);
+            } else if (e.kind == EntityKind::Party || e.kind == EntityKind::Self) {
+                ret_tint = IM_COL32(142, 255, 238, alpha);
+            } else if (e.kind == EntityKind::Npc) {
+                ret_tint = IM_COL32(178, 255, 184, alpha);
+            }
+            ui_assets::DrawRotatedQuad(dl, ui_assets::AssetId::Reticle,
+                                       ImVec2(sx, sy), base * 1.24f + pulse,
+                                       static_cast<float>(t * 0.42), ret_tint);
+        } else {
+            DrawCornerBrackets(dl, sx, sy, hw, hh, std::max(8.0f, hw * 0.36f), color, is_preview ? 1.8f : 2.8f);
+        }
 
         const float chev_y = sy - hh - 8.0f + (is_preview ? 0.0f : static_cast<float>(std::sin(t * 6.0)) * 2.5f);
         dl->AddTriangleFilled(ImVec2(sx - 8.0f, chev_y - 9.0f), ImVec2(sx + 8.0f, chev_y - 9.0f), ImVec2(sx, chev_y), IM_COL32(0, 0, 0, 200));
@@ -816,9 +841,18 @@ void RenderTargetPlate() {
 
         char hp_overlay[32];
         std::snprintf(hp_overlay, sizeof(hp_overlay), "%d%%", e.hpp);
-        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, col);
-        ImGui::ProgressBar(std::max(0.0f, std::min(1.0f, e.hpp / 100.0f)), ImVec2(240.0f, 14.0f), hp_overlay);
-        ImGui::PopStyleColor();
+        {
+            const float hp_frac = std::max(0.0f, std::min(1.0f, e.hpp / 100.0f));
+            const ImVec2 bp0 = ImGui::GetCursorScreenPos();
+            const ImVec2 bp1(bp0.x + 240.0f, bp0.y + 18.0f);
+            ImDrawList* tdl = ImGui::GetWindowDrawList();
+            ui_assets::DrawBar(tdl, bp0, bp1, hp_frac, KindColorU32(e.kind, 245));
+            const ImVec2 ts = ImGui::CalcTextSize(hp_overlay);
+            AddTextStrongOutlined(tdl,
+                                  ImVec2(bp0.x + (240.0f - ts.x) * 0.5f, bp0.y + (18.0f - ts.y) * 0.5f),
+                                  IM_COL32(250, 246, 232, 255), hp_overlay);
+            ImGui::Dummy(ImVec2(240.0f, 18.0f));
+        }
 
         ImGui::SameLine();
         if (ImGui::SmallButton("Actions")) {
@@ -843,6 +877,7 @@ void RenderTargetPlate() {
         }
         ImGui::SameLine();
         if (ImGui::SmallButton("Clear")) ClearTarget();
+        DecorateCurrentWindow(IM_COL32(255, 245, 224, 248), 18.0f, 4.0f);
     }
     ImGui::End();
     ImGui::PopStyleVar(2);
@@ -1029,6 +1064,7 @@ void RenderTargetActionMenu() {
             const bool cib = (g_host && g_host->controller_get_confirm_is_b) ? (g_host->controller_get_confirm_is_b() != 0) : false;
             ImGui::TextDisabled("D-Pad U/D: Scroll (hold) | L/R: Page | %s: Use | Y/+Bar: Macro | %s: Back", cib ? "B" : "A", cib ? "A" : "B");
         }
+        DecorateCurrentWindow(IM_COL32(255, 245, 224, 248), 20.0f, 4.0f);
     }
     ImGui::End();
     ImGui::PopStyleVar();
@@ -1135,6 +1171,7 @@ void RenderTargetList() {
         }
         if (filtered.empty()) ImGui::TextDisabled("(no matching entities nearby)");
         ImGui::EndChild();
+        DecorateCurrentWindow(IM_COL32(255, 245, 224, 248), 20.0f, 4.0f);
     }
     ImGui::End();
 
@@ -1205,13 +1242,13 @@ void RenderPartyList() {
         const float hdr_tx0 = hdr_mx0 + mp_w + gap;
 
         const ImVec2 hdr_cursor = ImGui::GetCursorScreenPos();
-        AddTextStrongOutlined(dl, hdr_cursor, IM_COL32(140, 205, 255, 255), "PARTY");
+        AddTextStrongOutlined(dl, hdr_cursor, IM_COL32(238, 204, 122, 255), "PARTY");
         char cnt_buf[16];
         std::snprintf(cnt_buf, sizeof(cnt_buf), "%zu/6", party.size());
         AddTextStrongOutlined(dl, ImVec2(hdr_cursor.x + ImGui::CalcTextSize("PARTY").x + 10.0f, hdr_cursor.y),
-                              IM_COL32(170, 185, 205, 210), cnt_buf);
+                              IM_COL32(215, 206, 182, 220), cnt_buf);
 
-        const ImU32 lbl_col = IM_COL32(165, 180, 200, 195);
+        const ImU32 lbl_col = IM_COL32(212, 200, 172, 210);
         AddTextStrongOutlined(dl, ImVec2(hdr_hx0 + hp_w - ImGui::CalcTextSize("HP").x, hdr_cursor.y), lbl_col, "HP");
         AddTextStrongOutlined(dl, ImVec2(hdr_mx0 + mp_w - ImGui::CalcTextSize("MP").x, hdr_cursor.y), lbl_col, "MP");
         AddTextStrongOutlined(dl, ImVec2(hdr_tx0 + tp_w - ImGui::CalcTextSize("TP").x, hdr_cursor.y), lbl_col, "TP");
@@ -1320,31 +1357,25 @@ void RenderPartyList() {
                 AddTextStrongOutlined(dl, ImVec2(mp_x, top_y), mp_col, mp_buf);
                 AddTextStrongOutlined(dl, ImVec2(tp_x, top_y), tp_col, tp_buf);
 
-                // Segmented HP / MP / TP micro-bars along bottom of row (7px tall)
-                const float bar_y0 = rmax.y - 12.0f;
+                // Segmented HP / MP / TP bars with Aht Urhgan crystalline fill & gilded bezel (9px tall)
+                const float bar_y0 = rmax.y - 14.0f;
                 const float bar_y1 = rmax.y - 5.0f;
 
                 const float hp_frac = std::max(0.0f, std::min(1.0f, m.hpp / 100.0f));
                 const float mp_frac = std::max(0.0f, std::min(1.0f, m.mpp / 100.0f));
                 const float tp_frac = std::max(0.0f, std::min(1.0f, m.tp / 1000.0f));
 
-                const ImU32 track = IM_COL32(20, 26, 36, 220);
-                dl->AddRectFilled(ImVec2(hx0, bar_y0), ImVec2(hx0 + r_hp_w, bar_y1), track, 2.5f);
-                if (hp_frac > 0.0f) dl->AddRectFilled(ImVec2(hx0, bar_y0), ImVec2(hx0 + r_hp_w * hp_frac, bar_y1), hp_bar_col, 2.5f);
-
-                dl->AddRectFilled(ImVec2(mx0, bar_y0), ImVec2(mx0 + r_mp_w, bar_y1), track, 2.5f);
-                if (mp_frac > 0.0f) dl->AddRectFilled(ImVec2(mx0, bar_y0), ImVec2(mx0 + r_mp_w * mp_frac, bar_y1), IM_COL32(80, 165, 255, 230), 2.5f);
-
-                dl->AddRectFilled(ImVec2(tx0, bar_y0), ImVec2(tx0 + r_tp_w, bar_y1), track, 2.5f);
-                if (tp_frac > 0.0f) {
-                    const ImU32 tp_bar_col = (m.tp >= 1000) ? IM_COL32(255, 210, 75, 255) : IM_COL32(70, 215, 235, 220);
-                    dl->AddRectFilled(ImVec2(tx0, bar_y0), ImVec2(tx0 + r_tp_w * tp_frac, bar_y1), tp_bar_col, 2.5f);
-                }
+                const ImU32 track = IM_COL32(12, 18, 30, 232);
+                ui_assets::DrawBar(dl, ImVec2(hx0, bar_y0), ImVec2(hx0 + r_hp_w, bar_y1), hp_frac, hp_bar_col, track);
+                ui_assets::DrawBar(dl, ImVec2(mx0, bar_y0), ImVec2(mx0 + r_mp_w, bar_y1), mp_frac, IM_COL32(78, 178, 255, 240), track);
+                const ImU32 tp_bar_col = (m.tp >= 1000) ? IM_COL32(255, 212, 76, 255) : IM_COL32(66, 224, 228, 235);
+                ui_assets::DrawBar(dl, ImVec2(tx0, bar_y0), ImVec2(tx0 + r_tp_w, bar_y1), tp_frac, tp_bar_col, track);
             }
 
             ImGui::PopID();
         }
         if (active_font) ImGui::PopFont();
+        DecorateCurrentWindow(IM_COL32(255, 245, 224, 248), 22.0f, 5.0f);
     }
     ImGui::End();
     ImGui::PopStyleColor();
@@ -1428,12 +1459,10 @@ void RenderCastBar() {
                                         IM_COL32(190, 225, 255, 255),
                         right_buf);
 
-        const float by0 = wp.y + h - 13.0f;
-        const float by1 = wp.y + h - 6.0f;
-        dl->AddRectFilled(ImVec2(wp.x + pad_x, by0), ImVec2(wp.x + pad_x + bw, by1), IM_COL32(18, 24, 34, 235), 2.5f);
-        if (frac > 0.0f) {
-            dl->AddRectFilled(ImVec2(wp.x + pad_x, by0), ImVec2(wp.x + pad_x + bw * frac, by1), accent, 2.5f);
-        }
+        const float by0 = wp.y + h - 15.0f;
+        const float by1 = wp.y + h - 5.0f;
+        ui_assets::DrawBar(dl, ImVec2(wp.x + pad_x, by0), ImVec2(wp.x + pad_x + bw, by1), frac, accent);
+        DecorateCurrentWindow(IM_COL32(255, 245, 224, 248), 14.0f, 3.0f);
     }
     ImGui::End();
     ImGui::PopStyleVar();
@@ -1524,7 +1553,13 @@ void RenderBuffBar() {
         else std::snprintf(label, sizeof(label), "%s", b.name.c_str());
 
         const ImVec2 ts = buff_font->CalcTextSizeA(font_sz, FLT_MAX, 0.0f, label);
-        const float pw = std::max(108.0f, ts.x + 28.0f);
+        ImTextureID elem_tex = ui_assets::GetElementIcon(b.element);
+        const float icon_sz = 30.0f;
+        const float icon_pad_l = 9.0f;
+        const float icon_gap = 6.0f;
+        const float pw = elem_tex
+                             ? std::max(124.0f, icon_pad_l + icon_sz + icon_gap + ts.x + 14.0f)
+                             : std::max(108.0f, ts.x + 28.0f);
 
         if (cx > 20.0f && cx + pw > 20.0f + max_w) {
             cx = 20.0f;
@@ -1537,11 +1572,11 @@ void RenderBuffBar() {
         const ImU32 border = ElementBorderColor(b.element);
         ImU32 bg;
         ImU32 fill = border;
-        const ImU32 txt_col = IM_COL32(246, 250, 255, 255);
+        const ImU32 txt_col = IM_COL32(246, 242, 232, 255);
         int sheen_alpha = 26;
 
         if (b.is_debuff) {
-            bg = IM_COL32(16, 16, 20, 244);     // Debuff: Obsidian Black
+            bg = IM_COL32(14, 14, 18, 246);     // Debuff: Obsidian Black
             sheen_alpha = 16;
         } else if (rem >= 0.0f && rem < 30.0f) {
             bg = IM_COL32(168, 28, 30, 234);    // < 30s: Crimson Red
@@ -1552,21 +1587,28 @@ void RenderBuffBar() {
         } else if (rem >= 0.0f && rem < 300.0f) {
             bg = IM_COL32(36, 108, 204, 234);   // < 5m: Azure Blue
         } else {
-            bg = IM_COL32(22, 33, 52, 238);     // >= 5m or permanent: QuetzUI Slate-Navy
+            bg = IM_COL32(16, 26, 46, 240);     // >= 5m or permanent: Aht Urhgan Lapis-Navy
         }
 
-        // Stylized pill: offset drop shadow, rounded base, top glass sheen, inner bevel, elemental border.
+        // Stylized pill: offset drop shadow, rounded base, top glass sheen, element crest, carved filigree frame.
         dl->AddRectFilled(ImVec2(p0.x + 2.0f, p0.y + 2.0f), ImVec2(p1.x + 2.0f, p1.y + 2.0f),
-                          IM_COL32(0, 0, 0, 125), 6.0f);
-        dl->AddRectFilled(p0, p1, bg, 6.0f);
+                          IM_COL32(0, 0, 0, 125), 5.0f);
+        dl->AddRectFilled(p0, p1, bg, 5.0f);
         dl->AddRectFilled(ImVec2(p0.x + 3.0f, p0.y + 2.0f),
                           ImVec2(p1.x - 3.0f, p0.y + pill_h * 0.44f),
                           IM_COL32(255, 255, 255, sheen_alpha), 4.0f);
-        dl->AddRect(ImVec2(p0.x + 2.0f, p0.y + 2.0f), ImVec2(p1.x - 2.0f, p1.y - 2.0f),
-                    IM_COL32(0, 0, 0, 110), 4.0f, 0, 1.0f);
-        dl->AddRect(p0, p1, border, 6.0f, 0, 3.0f);
 
-        const ImVec2 tpos(p0.x + (pw - ts.x) * 0.5f, p0.y + (pill_h - 8.0f - ts.y) * 0.5f);
+        if (elem_tex) {
+            const float iy = p0.y + (pill_h - 8.0f - icon_sz) * 0.5f;
+            dl->AddImage(elem_tex,
+                         ImVec2(p0.x + icon_pad_l, iy),
+                         ImVec2(p0.x + icon_pad_l + icon_sz, iy + icon_sz));
+        }
+
+        const float text_x = elem_tex
+                                 ? (p0.x + icon_pad_l + icon_sz + icon_gap)
+                                 : (p0.x + (pw - ts.x) * 0.5f);
+        const ImVec2 tpos(text_x, p0.y + (pill_h - 8.0f - ts.y) * 0.5f);
         const ImU32 outline = IM_COL32(0, 0, 0, 235);
         dl->AddText(buff_font, font_sz, ImVec2(tpos.x - 1.5f, tpos.y), outline, label);
         dl->AddText(buff_font, font_sz, ImVec2(tpos.x + 1.5f, tpos.y), outline, label);
@@ -1577,12 +1619,26 @@ void RenderBuffBar() {
 
         if (rem >= 0.0f && b.duration > 0.5f) {
             const float frac = std::max(0.0f, std::min(1.0f, rem / b.duration));
-            dl->AddRectFilled(ImVec2(p0.x + 6.0f, p1.y - 8.0f), ImVec2(p1.x - 6.0f, p1.y - 3.0f),
-                              IM_COL32(10, 14, 22, 220), 2.0f);
+            const ImVec2 bp0(p0.x + 6.0f, p1.y - 8.0f);
+            const ImVec2 bp1(p1.x - 6.0f, p1.y - 3.0f);
+            dl->AddRectFilled(bp0, bp1, IM_COL32(10, 14, 22, 220), 2.0f);
             if (frac > 0.0f) {
-                dl->AddRectFilled(ImVec2(p0.x + 6.0f, p1.y - 8.0f),
-                                  ImVec2(p0.x + 6.0f + (pw - 12.0f) * frac, p1.y - 3.0f), fill, 2.0f);
+                const float fx1 = bp0.x + (bp1.x - bp0.x) * frac;
+                if (ImTextureID ftex = ui_assets::GetTexture(ui_assets::AssetId::BarFill)) {
+                    dl->AddImage(ftex, bp0, ImVec2(fx1, bp1.y),
+                                 ImVec2(0.0f, 0.0f), ImVec2(frac, 1.0f), fill);
+                } else {
+                    dl->AddRectFilled(bp0, ImVec2(fx1, bp1.y), fill, 2.0f);
+                }
             }
+        }
+
+        if (ui_assets::HasAsset(ui_assets::AssetId::PillFrame)) {
+            ui_assets::DrawPillFrame(dl, p0, p1, border);
+        } else {
+            dl->AddRect(ImVec2(p0.x + 2.0f, p0.y + 2.0f), ImVec2(p1.x - 2.0f, p1.y - 2.0f),
+                        IM_COL32(0, 0, 0, 110), 4.0f, 0, 1.0f);
+            dl->AddRect(p0, p1, border, 6.0f, 0, 3.0f);
         }
 
         if (mouse_x >= p0.x && mouse_x <= p1.x && mouse_y >= p0.y && mouse_y <= p1.y) {
@@ -1642,7 +1698,7 @@ void RenderRecastBars() {
     if (ImGui::Begin("##QuetzRecasts", nullptr, flags)) {
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const ImVec2 hpos = ImGui::GetCursorScreenPos();
-        AddTextOutlined(dl, hpos, IM_COL32(165, 200, 240, 235), "RECASTS");
+        AddTextOutlined(dl, hpos, IM_COL32(238, 204, 122, 240), "RECASTS");
         ImGui::Dummy(ImVec2(w - 16.0f, ImGui::GetTextLineHeight()));
 
         // Shortest remaining sits at the bottom (closest to Action Menu).
@@ -1656,26 +1712,23 @@ void RenderRecastBars() {
             const float denom = std::max(r.total, std::max(1.0f, r.remaining));
             const float frac = std::max(0.0f, std::min(1.0f, r.remaining / denom));
             const bool is_ja = (r.kind == "ja");
-            const ImU32 fill_col = is_ja ? IM_COL32(215, 138, 42, 185) : IM_COL32(52, 138, 215, 185);
-            const ImU32 edge_col = is_ja ? IM_COL32(255, 180, 75, 220) : IM_COL32(95, 190, 255, 220);
+            const ImU32 fill_col = is_ja ? IM_COL32(220, 152, 48, 210) : IM_COL32(52, 168, 225, 210);
+            const ImU32 edge_col = is_ja ? IM_COL32(255, 222, 148, 235) : IM_COL32(180, 238, 248, 235);
 
-            dl->AddRectFilled(p0, p1, IM_COL32(16, 22, 32, 215), 3.0f);
-            if (frac > 0.0f) {
-                dl->AddRectFilled(p0, ImVec2(p0.x + bw * frac, p1.y), fill_col, 3.0f);
-            }
-            dl->AddRect(p0, p1, edge_col, 3.0f, 0, 1.0f);
+            ui_assets::DrawBar(dl, p0, p1, frac, fill_col, IM_COL32(12, 18, 30, 228), edge_col);
 
             char tbuf[24];
             FormatShortTimer(r.remaining, tbuf, sizeof(tbuf));
             const float tw = ImGui::CalcTextSize(tbuf).x;
 
             dl->PushClipRect(ImVec2(p0.x + 6.0f, p0.y), ImVec2(p1.x - tw - 10.0f, p1.y), true);
-            AddTextOutlined(dl, ImVec2(p0.x + 6.0f, p0.y + 4.0f), IM_COL32(246, 250, 255, 255), r.name.c_str());
+            AddTextOutlined(dl, ImVec2(p0.x + 6.0f, p0.y + 4.0f), IM_COL32(246, 242, 232, 255), r.name.c_str());
             dl->PopClipRect();
-            AddTextOutlined(dl, ImVec2(p1.x - tw - 6.0f, p0.y + 4.0f), IM_COL32(255, 240, 200, 255), tbuf);
+            AddTextOutlined(dl, ImVec2(p1.x - tw - 6.0f, p0.y + 4.0f), IM_COL32(255, 236, 178, 255), tbuf);
 
             ImGui::Dummy(ImVec2(bw, bar_h));
         }
+        DecorateCurrentWindow(IM_COL32(255, 245, 224, 248), 16.0f, 3.0f);
     }
     ImGui::End();
     ImGui::PopStyleColor();
@@ -1799,6 +1852,7 @@ void RenderBattleLog() {
 
             ImGui::Dummy(ImVec2(bw, row_h));
         }
+        DecorateCurrentWindow(IM_COL32(255, 245, 224, 248), 16.0f, 3.0f);
     }
     ImGui::End();
     ImGui::PopStyleColor();
@@ -2049,12 +2103,15 @@ void RenderMinimap() {
         dl->AddTriangleFilled(tip, b_l, b_r, IM_COL32(255, 255, 255, 255));
         dl->AddTriangle(tip, b_l, b_r, IM_COL32(10, 14, 22, 255), 1.5f);
 
-        // Crisp rim bezel & compass labels
-        if (g_minimap_circular) {
-            dl->AddCircle(ctr, radius, IM_COL32(115, 175, 235, 215), 48, 2.0f);
+        // Ornate Aht Urhgan brass astrolabe rim bezel & compass labels
+        const bool has_bezel = g_minimap_circular && ui_assets::HasAsset(ui_assets::AssetId::MinimapBezel);
+        if (has_bezel) {
+            ui_assets::DrawMinimapBezel(dl, ctr, radius, IM_COL32(255, 248, 232, 252));
+        } else if (g_minimap_circular) {
+            dl->AddCircle(ctr, radius, IM_COL32(198, 162, 84, 225), 48, 2.0f);
             dl->AddCircle(ctr, radius + 2.0f, IM_COL32(12, 18, 28, 210), 48, 1.5f);
         } else {
-            dl->AddRect(p0, p1, IM_COL32(115, 175, 235, 215), 4.0f, 0, 1.8f);
+            dl->AddRect(p0, p1, IM_COL32(198, 162, 84, 225), 4.0f, 0, 1.8f);
         }
 
         const char* c_lbl[4] = { "N", "E", "S", "W" };
@@ -2068,9 +2125,9 @@ void RenderMinimap() {
                 ox = rox;
                 oy = roy;
             }
-            const float rr = g_minimap_circular ? (radius - 9.0f) : (radius - 10.0f);
+            const float rr = has_bezel ? (radius - 14.0f) : (g_minimap_circular ? (radius - 9.0f) : (radius - 10.0f));
             const ImVec2 lp(ctr.x + ox * rr - 3.5f, ctr.y + oy * rr - 6.5f);
-            const ImU32 lcol = (i == 0) ? IM_COL32(255, 225, 125, 245) : IM_COL32(195, 218, 245, 200);
+            const ImU32 lcol = (i == 0) ? IM_COL32(255, 222, 118, 255) : IM_COL32(228, 216, 186, 215);
             AddTextOutlined(dl, lp, lcol, c_lbl[i]);
         }
 
@@ -2438,6 +2495,7 @@ void RenderActionBar() {
         }
         ImGui::SameLine(0.0f, 6.0f);
         if (ImGui::Button("+##AssignBtn", ImVec2(32.0f, 44.0f))) g_picker_open = true;
+        DecorateCurrentWindow(IM_COL32(255, 245, 224, 248), 18.0f, 4.0f);
     }
     ImGui::End();
     ImGui::PopStyleVar();

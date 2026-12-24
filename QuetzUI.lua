@@ -671,6 +671,7 @@ local function sync_learned_actions()
                         tooltip = (sp.skill and SPELL_SKILL_LABEL[sp.skill]) or sp.type or 'Spell',
                         mp_cost = sp.mp_cost or 0,
                         tp_cost = 0,
+                        element = (type(sp.element) == 'number' and sp.element >= 0 and sp.element <= 7) and sp.element or -1,
                     }
                 end
             end

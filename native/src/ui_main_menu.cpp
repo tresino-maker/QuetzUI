@@ -1,4 +1,5 @@
 #include "ui_main_menu.h"
+#include "ui_assets.h"
 #include "ffxi_map.h"
 
 #include "imgui.h"
@@ -1694,23 +1695,32 @@ void RenderActionListPanel() {
         const bool sel = (list_focused && i == g_list_cursor);
         ImGui::PushID(i);
 
-        char row[160];
+        const ImTextureID elem_icon = (g_active_panel == Panel::Magic) ? ui_assets::GetElementIcon(e.element) : static_cast<ImTextureID>(0);
+        char row[176];
+        const char* pad = elem_icon ? "      " : "";
         if (e.kind == "item") {
             if (e.tooltip == "Equipped") std::snprintf(row, sizeof(row), "%s  [Eq]", e.name.c_str());
             else if (e.tooltip == "Temporary") std::snprintf(row, sizeof(row), "%s  [Temp] x%d", e.name.c_str(), e.count);
             else if (e.count > 0) std::snprintf(row, sizeof(row), "%s  (x%d)", e.name.c_str(), e.count);
             else std::snprintf(row, sizeof(row), "%s", e.name.c_str());
         } else if (g_active_panel == Panel::Magic && g_magic_type_idx == 0 && !e.tooltip.empty()) {
-            if (e.mp_cost > 0) std::snprintf(row, sizeof(row), "%s  [%s]  (%d MP)", e.name.c_str(), e.tooltip.c_str(), e.mp_cost);
-            else std::snprintf(row, sizeof(row), "%s  [%s]", e.name.c_str(), e.tooltip.c_str());
-        } else if (e.mp_cost > 0) std::snprintf(row, sizeof(row), "%s  (%d MP)", e.name.c_str(), e.mp_cost);
-        else if (e.tp_cost > 0) std::snprintf(row, sizeof(row), "%s  (%d TP)", e.name.c_str(), e.tp_cost);
-        else std::snprintf(row, sizeof(row), "%s", e.name.c_str());
+            if (e.mp_cost > 0) std::snprintf(row, sizeof(row), "%s%s  [%s]  (%d MP)", pad, e.name.c_str(), e.tooltip.c_str(), e.mp_cost);
+            else std::snprintf(row, sizeof(row), "%s%s  [%s]", pad, e.name.c_str(), e.tooltip.c_str());
+        } else if (e.mp_cost > 0) std::snprintf(row, sizeof(row), "%s%s  (%d MP)", pad, e.name.c_str(), e.mp_cost);
+        else if (e.tp_cost > 0) std::snprintf(row, sizeof(row), "%s%s  (%d TP)", pad, e.name.c_str(), e.tp_cost);
+        else std::snprintf(row, sizeof(row), "%s%s", pad, e.name.c_str());
 
-        if (ImGui::Selectable(row, sel, 0, ImVec2(390.0f, 20.0f))) {
+        const float row_h = elem_icon ? 22.0f : 20.0f;
+        if (ImGui::Selectable(row, sel, 0, ImVec2(390.0f, row_h))) {
             g_list_cursor = i;
             g_magic_focus_bar = false;
             ui_overlay::PushCommand(BuildImmediateActionCmd(e));
+        }
+        if (elem_icon) {
+            const ImVec2 rmin = ImGui::GetItemRectMin();
+            ImGui::GetWindowDrawList()->AddImage(elem_icon,
+                                                 ImVec2(rmin.x + 3.0f, rmin.y + 2.0f),
+                                                 ImVec2(rmin.x + 21.0f, rmin.y + 20.0f));
         }
         if (sel && g_list_scroll) {
             ImGui::SetScrollHereY(0.5f);
@@ -2485,11 +2495,11 @@ void Render() {
                                           ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize |
                                           ImGuiWindowFlags_NoSavedSettings;
 
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.38f, 0.62f, 0.90f, 0.90f));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 2.0f);
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.84f, 0.66f, 0.30f, 0.92f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.5f);
 
     if (ImGui::Begin("##QuetzMainMenuDrawer", nullptr, drawer_flags)) {
-        ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1.0f), "MAIN MENU");
+        ImGui::TextColored(ImVec4(0.94f, 0.78f, 0.40f, 1.0f), "MAIN MENU");
         ImGui::SameLine(ImGui::GetWindowWidth() - 96.0f);
         if (ImGui::SmallButton(g_edit_mode ? "Done" : "Edit")) g_edit_mode = !g_edit_mode;
         ImGui::SameLine();
@@ -2501,13 +2511,21 @@ void Render() {
             const int cnt = static_cast<int>(vis.size());
             if (cnt > 0) g_menu_cursor = WrapIndex(g_menu_cursor, cnt);
 
+            ImDrawList* dl = ImGui::GetWindowDrawList();
             for (int i = 0; i < cnt; ++i) {
                 const auto& it = items[vis[i]];
                 const bool sel = (i == g_menu_cursor);
+                ImTextureID icon = ui_assets::GetMenuIcon(it.id.c_str());
                 ImGui::PushID(i);
-                if (ImGui::Selectable(it.label.c_str(), sel, 0, ImVec2(0.0f, 22.0f))) {
+                const std::string lbl = icon ? ("       " + it.label) : it.label;
+                if (ImGui::Selectable(lbl.c_str(), sel, 0, ImVec2(0.0f, 26.0f))) {
                     g_menu_cursor = i;
                     ActivateMenuItem(it);
+                }
+                if (icon) {
+                    const ImVec2 rmin = ImGui::GetItemRectMin();
+                    dl->AddImage(icon, ImVec2(rmin.x + 4.0f, rmin.y + 2.0f),
+                                 ImVec2(rmin.x + 26.0f, rmin.y + 24.0f));
                 }
                 ImGui::PopID();
             }
@@ -2559,6 +2577,11 @@ void Render() {
                 ui_overlay::PushCommand("quetz menuop reset");
             }
         }
+        const ImVec2 wp = ImGui::GetWindowPos();
+        const ImVec2 ws = ImGui::GetWindowSize();
+        ui_assets::DrawPanelFrame(ImGui::GetWindowDrawList(), wp,
+                                  ImVec2(wp.x + ws.x, wp.y + ws.y),
+                                  IM_COL32(255, 245, 224, 248), 22.0f, 5.0f);
     }
     ImGui::End();
 
@@ -2591,7 +2614,7 @@ void Render() {
                 case Panel::Map:       title = "MAP"; break;
                 default: break;
             }
-            ImGui::TextColored(ImVec4(0.55f, 0.85f, 1.0f, 1.0f), "%s", title);
+            ImGui::TextColored(ImVec4(0.94f, 0.78f, 0.40f, 1.0f), "%s", title);
             if (g_active_panel == Panel::Equipment && g_gs_weapons_locked.load(std::memory_order_relaxed)) {
                 ImGui::SameLine(0.0f, 14.0f);
                 ImGui::TextColored(ImVec4(1.0f, 0.84f, 0.36f, 1.0f), "[Main/Sub LOCKED]");
@@ -2613,6 +2636,11 @@ void Render() {
                 case Panel::Map:       RenderMapPanel(); break;
                 default: break;
             }
+            const ImVec2 wp = ImGui::GetWindowPos();
+            const ImVec2 ws = ImGui::GetWindowSize();
+            ui_assets::DrawPanelFrame(ImGui::GetWindowDrawList(), wp,
+                                      ImVec2(wp.x + ws.x, wp.y + ws.y),
+                                      IM_COL32(255, 245, 224, 248), 22.0f, 5.0f);
         }
         ImGui::End();
     }

@@ -76,6 +76,7 @@ struct ActionEntry {
     int mp_cost = 0;
     int tp_cost = 0;
     int count = 0;
+    int element = -1;    // 0..7 FFXI element, -1 = none
 };
 
 struct LearnedActions {
