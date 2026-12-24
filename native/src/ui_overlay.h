@@ -241,8 +241,11 @@ enum class TargetFilter : int {
 void SetHostAPI(const QuetzHostAPI* host);
 void SetPartyFonts(const std::vector<PartyFontOption>& fonts);
 void SetMacroFont(ImFont* font);
+ImFont* GetMacroFont();
 void SetPartyFontIndex(int idx);
 int GetPartyFontIndex();
+void SetMarkedTargetId(uint32_t id);
+uint32_t GetMarkedTargetId();
 void UpdateInputFlags();
 void Render();
 

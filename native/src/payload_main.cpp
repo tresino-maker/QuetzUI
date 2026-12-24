@@ -3,6 +3,7 @@
 #include "ffxi_map.h"
 #include "ui_assets.h"
 #include "ui_overlay.h"
+#include "ui_quick_bar.h"
 #include "ui_main_menu.h"
 
 #include "imgui.h"
@@ -1095,6 +1096,166 @@ int PayloadDispatchLua(lua_State* L, const char* fn) {
     if (std::strcmp(fn, "set_gs_active_mode") == 0) {
         const char* m = g_lua.optlstring(L, 1, "", nullptr);
         ui_overlay::SetGsActiveMode(m ? m : "");
+        return 0;
+    }
+    if (std::strcmp(fn, "set_marked_target") == 0) {
+        ui_overlay::SetMarkedTargetId(static_cast<uint32_t>(g_lua.optinteger(L, 1, 0)));
+        return 0;
+    }
+    if (std::strcmp(fn, "set_quickbar_state") == 0) {
+        if (!IsTable(L, 1)) return 0;
+        ui_quick_bar::QuickBarState st;
+        st.version = static_cast<uint32_t>(GetU32(L, 1, "version"));
+        st.active_set = std::max(0, std::min(ui_quick_bar::kNumSets - 1, GetInt(L, 1, "active_set") - 1));
+        g_lua.getfield(L, 1, "hold_mode");
+        st.hold_mode = (g_lua.toboolean(L, -1) != 0);
+        Pop(L, 1);
+        g_lua.getfield(L, 1, "auto_close_on_fire");
+        st.auto_close_on_fire = (g_lua.toboolean(L, -1) != 0);
+        Pop(L, 1);
+        st.marked_id = GetU32(L, 1, "marked_id");
+        st.marked_name = GetStr(L, 1, "marked_name");
+
+        g_lua.getfield(L, 1, "set_names");
+        if (IsTable(L, -1)) {
+            const int sn_idx = g_lua.gettop(L);
+            for (int i = 0; i < ui_quick_bar::kNumSets; ++i) {
+                g_lua.rawgeti(L, sn_idx, i + 1);
+                if (g_lua.isstring(L, -1)) {
+                    size_t len = 0;
+                    const char* s = g_lua.tolstring(L, -1, &len);
+                    if (s) st.set_names[i].assign(s, len);
+                }
+                Pop(L, 1);
+            }
+        }
+        Pop(L, 1);
+
+        auto read_action = [&](int tbl, ui_quick_bar::QuickActionConfig& a) {
+            a.label           = GetStr(L, tbl, "label");
+            a.command         = GetStr(L, tbl, "command");
+            a.kind            = GetStr(L, tbl, "kind");
+            a.action_name     = GetStr(L, tbl, "action_name");
+            a.resolver        = GetStr(L, tbl, "resolver");
+            a.resolver_target = GetStr(L, tbl, "resolver_target");
+            a.threshold       = GetInt(L, tbl, "threshold");
+            g_lua.getfield(L, tbl, "element");
+            if (g_lua.isnumber(L, -1)) a.element = static_cast<int>(g_lua.tointeger(L, -1));
+            else a.element = -1;
+            Pop(L, 1);
+        };
+
+        g_lua.getfield(L, 1, "sets");
+        if (IsTable(L, -1)) {
+            const int sets_idx = g_lua.gettop(L);
+            for (int s = 0; s < ui_quick_bar::kNumSets; ++s) {
+                g_lua.rawgeti(L, sets_idx, s + 1);
+                if (IsTable(L, -1)) {
+                    const int set_idx = g_lua.gettop(L);
+                    for (int k = 0; k < ui_quick_bar::kNumSlots; ++k) {
+                        g_lua.rawgeti(L, set_idx, k + 1);
+                        if (IsTable(L, -1)) {
+                            const int sl_idx = g_lua.gettop(L);
+                            auto& sl = st.sets[s][k];
+                            sl.mode = GetStr(L, sl_idx, "mode");
+                            if (sl.mode.empty()) sl.mode = "static";
+                            sl.active_step = GetInt(L, sl_idx, "active_step");
+                            sl.active_rule = GetInt(L, sl_idx, "active_rule");
+
+                            g_lua.getfield(L, sl_idx, "static");
+                            if (IsTable(L, -1)) read_action(g_lua.gettop(L), sl.static_cfg);
+                            Pop(L, 1);
+
+                            g_lua.getfield(L, sl_idx, "reset");
+                            if (IsTable(L, -1)) {
+                                const int ri = g_lua.gettop(L);
+                                sl.reset_cfg.timeout_sec     = GetInt(L, ri, "timeout_sec");
+                                sl.reset_cfg.on_recast_ready = GetStr(L, ri, "on_recast_ready");
+                                sl.reset_cfg.on_buff_lost    = GetStr(L, ri, "on_buff_lost");
+                                g_lua.getfield(L, ri, "on_target_change");
+                                sl.reset_cfg.on_target_change = (g_lua.toboolean(L, -1) != 0);
+                                Pop(L, 1);
+                                g_lua.getfield(L, ri, "on_complete");
+                                sl.reset_cfg.on_complete = (g_lua.type(L, -1) == 0) ? true : (g_lua.toboolean(L, -1) != 0);
+                                Pop(L, 1);
+                            }
+                            Pop(L, 1);
+
+                            g_lua.getfield(L, sl_idx, "steps");
+                            if (IsTable(L, -1)) {
+                                const int stp_tbl = g_lua.gettop(L);
+                                const int ns = static_cast<int>(g_lua.objlen(L, stp_tbl));
+                                sl.steps.reserve(static_cast<size_t>(ns));
+                                for (int i = 1; i <= ns; ++i) {
+                                    g_lua.rawgeti(L, stp_tbl, i);
+                                    if (IsTable(L, -1)) {
+                                        const int si = g_lua.gettop(L);
+                                        ui_quick_bar::QuickStepConfig sc;
+                                        read_action(si, sc);
+                                        sc.advance_on    = GetStr(L, si, "advance_on");
+                                        sc.advance_param = GetStr(L, si, "advance_param");
+                                        sl.steps.push_back(std::move(sc));
+                                    }
+                                    Pop(L, 1);
+                                }
+                            }
+                            Pop(L, 1);
+
+                            g_lua.getfield(L, sl_idx, "rules");
+                            if (IsTable(L, -1)) {
+                                const int ru_tbl = g_lua.gettop(L);
+                                const int nr = static_cast<int>(g_lua.objlen(L, ru_tbl));
+                                sl.rules.reserve(static_cast<size_t>(nr));
+                                for (int i = 1; i <= nr; ++i) {
+                                    g_lua.rawgeti(L, ru_tbl, i);
+                                    if (IsTable(L, -1)) {
+                                        const int ri = g_lua.gettop(L);
+                                        ui_quick_bar::QuickRuleConfig rc;
+                                        read_action(ri, rc);
+                                        rc.condition  = GetStr(L, ri, "condition");
+                                        rc.cond_param = GetStr(L, ri, "cond_param");
+                                        g_lua.getfield(L, ri, "require_ready");
+                                        rc.require_ready = (g_lua.type(L, -1) == 0) ? true : (g_lua.toboolean(L, -1) != 0);
+                                        Pop(L, 1);
+                                        sl.rules.push_back(std::move(rc));
+                                    }
+                                    Pop(L, 1);
+                                }
+                            }
+                            Pop(L, 1);
+
+                            g_lua.getfield(L, sl_idx, "resolved");
+                            if (IsTable(L, -1)) {
+                                const int rsi = g_lua.gettop(L);
+                                sl.resolved.label       = GetStr(L, rsi, "label");
+                                sl.resolved.sublabel    = GetStr(L, rsi, "sublabel");
+                                sl.resolved.command     = GetStr(L, rsi, "command");
+                                sl.resolved.recast      = GetFlt(L, rsi, "recast");
+                                sl.resolved.badge       = GetStr(L, rsi, "badge");
+                                sl.resolved.active_step = GetInt(L, rsi, "active_step");
+                                sl.resolved.active_rule = GetInt(L, rsi, "active_rule");
+                                g_lua.getfield(L, rsi, "ready");
+                                sl.resolved.ready = (g_lua.toboolean(L, -1) != 0);
+                                Pop(L, 1);
+                                g_lua.getfield(L, rsi, "reactive");
+                                sl.resolved.reactive = (g_lua.toboolean(L, -1) != 0);
+                                Pop(L, 1);
+                                g_lua.getfield(L, rsi, "element");
+                                if (g_lua.isnumber(L, -1)) sl.resolved.element = static_cast<int>(g_lua.tointeger(L, -1));
+                                else sl.resolved.element = -1;
+                                Pop(L, 1);
+                            }
+                            Pop(L, 1);
+                        }
+                        Pop(L, 1);
+                    }
+                }
+                Pop(L, 1);
+            }
+        }
+        Pop(L, 1);
+        ui_quick_bar::SetState(st);
+        ui_overlay::SetMarkedTargetId(st.marked_id);
         return 0;
     }
     if (std::strcmp(fn, "set_gs_weapons_locked") == 0) {

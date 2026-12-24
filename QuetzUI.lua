@@ -6,6 +6,7 @@ _addon.commands = { 'quetz', 'quetzui' }
 local res = require('resources')
 local packets = require('packets')
 local macro_gen = require('macro_gen')
+local quick_engine = require('quick_engine')
 local gs_architect = require('gs_architect')
 local ok_ext, extdata = pcall(require, 'extdata')
 if not ok_ext then extdata = nil end
@@ -38,6 +39,8 @@ local last_equip_poll = 0
 local last_buff_sync = 0
 local last_recast_sync = 0
 local last_map_sync = 0
+local last_qb_sync = 0
+local last_target_id = 0
 local gs_active_mode = ''
 local gs_weapons_locked = false
 local kbd_blocked_by_quetz = false
@@ -745,6 +748,7 @@ local function sync_entities()
 
     local t = windower.ffxi.get_mob_by_target('t')
     local target_id = t and t.id or 0
+    last_target_id = target_id
     local mobs = windower.ffxi.get_mob_array()
     local max_dist_sq = 50 * 50
 
@@ -1505,6 +1509,7 @@ local function default_main_menu()
     return {
         { id = 'equip',     label = 'Equipment',             command = '',              visible = true },
         { id = 'macros',    label = 'Macros',                command = '',              visible = true },
+        { id = 'quickbar',  label = 'Quick Bar [RB]',        command = '',              visible = true },
         { id = 'items',     label = 'Items',                 command = '',              visible = true },
         { id = 'magic',     label = 'Magic',                 command = '',              visible = true },
         { id = 'abilities', label = 'Abilities',             command = '',              visible = true },
@@ -1542,6 +1547,8 @@ local function load_main_menu()
             main_menu_items = loaded
             local migrated = false
             local has_map = false
+            local has_qb = false
+            local macros_idx = nil
             local gs_idx = nil
             for i, it in ipairs(main_menu_items) do
                 if it.id == 'party' and it.label == 'Party / Trusts' then
@@ -1555,7 +1562,18 @@ local function load_main_menu()
                     migrated = true
                 end
                 if it.id == 'map' then has_map = true end
+                if it.id == 'quickbar' then has_qb = true end
+                if it.id == 'macros' then macros_idx = i end
                 if it.id == 'gearswap' then gs_idx = i end
+            end
+            if not has_qb then
+                local qentry = { id = 'quickbar', label = 'Quick Bar [RB]', command = '', visible = true }
+                if macros_idx then
+                    table.insert(main_menu_items, macros_idx + 1, qentry)
+                else
+                    main_menu_items[#main_menu_items + 1] = qentry
+                end
+                migrated = true
             end
             if not has_map then
                 local entry = { id = 'map', label = 'Map', command = '', visible = true }
@@ -1663,6 +1681,14 @@ local function mount_or_dismount()
     quetz.call('open_main_panel', 'mount')
 end
 
+local function sync_quickbar()
+    if not native_ready then return end
+    local snap = quick_engine.build_snapshot()
+    if snap then
+        quetz.call('set_quickbar_state', snap)
+    end
+end
+
 local function full_resync()
     load_bars()
     load_main_menu()
@@ -1680,6 +1706,52 @@ local function full_resync()
     sync_player_state()
     sync_entities()
     sync_map_state()
+    quick_engine.init({
+        addon_path    = addon_path,
+        res           = res,
+        say           = say,
+        get_target_id = function() return last_target_id end,
+    })
+    sync_quickbar()
+end
+
+local function toggle_lock_target(tid)
+    local player = windower.ffxi.get_player()
+    if not player then return end
+    if player.target_locked then
+        windower.send_command('input /lockon')
+        return
+    end
+    local cur = windower.ffxi.get_mob_by_target and windower.ffxi.get_mob_by_target('t') or nil
+    if cur and (not tid or tid == 0 or cur.id == tid) then
+        windower.send_command('input /lockon')
+        return
+    end
+    if tid and tid ~= 0 then
+        local mob = windower.ffxi.get_mob_by_id(tid)
+        if mob and mob.valid_target then
+            local p = packets.new('incoming', 0x058, {
+                ['Player']       = player.id,
+                ['Target']       = mob.id,
+                ['Player Index'] = player.index,
+            })
+            packets.inject(p)
+        end
+    end
+end
+
+local function set_autorun(on)
+    if not (windower.ffxi and windower.ffxi.run) then return end
+    if on then
+        local me = windower.ffxi.get_mob_by_target and windower.ffxi.get_mob_by_target('me') or nil
+        if me and type(me.facing) == 'number' then
+            windower.ffxi.run(me.facing)
+        else
+            windower.ffxi.run(true)
+        end
+    else
+        windower.ffxi.run(false)
+    end
 end
 
 local function unlock_camera()
@@ -1838,15 +1910,24 @@ windower.register_event('zone change', function()
         buff_timers = nil
         recast_peaks = {}
         map_cal.valid = false
+        quick_engine.on_zone_change()
     end
 end)
 
-windower.register_event('gain buff', function()
-    if native_ready then sync_buffs() end
+windower.register_event('gain buff', function(buff_id)
+    if native_ready then
+        sync_buffs()
+        local b = res.buffs and res.buffs[buff_id]
+        if b and b.en then quick_engine.on_buff_change(true, b.en) end
+    end
 end)
 
-windower.register_event('lose buff', function()
-    if native_ready then sync_buffs() end
+windower.register_event('lose buff', function(buff_id)
+    if native_ready then
+        sync_buffs()
+        local b = res.buffs and res.buffs[buff_id]
+        if b and b.en then quick_engine.on_buff_change(false, b.en) end
+    end
 end)
 
 windower.register_event('incoming text', function(original)
@@ -1882,6 +1963,7 @@ end)
 
 windower.register_event('action', function(act)
     if not native_ready or not act then return end
+    quick_engine.on_action(act)
     local player = windower.ffxi.get_player()
     if not player then return end
 
@@ -2068,6 +2150,10 @@ windower.register_event('prerender', function()
     if now - last_map_sync >= 0.08 then
         last_map_sync = now
         sync_map_state()
+    end
+    if now - last_qb_sync >= 0.15 then
+        last_qb_sync = now
+        sync_quickbar()
     end
     if equip_dirty and now >= equip_sync_after then
         equip_dirty = false
@@ -2316,6 +2402,41 @@ windower.register_event('addon command', function(cmd, ...)
 
     elseif cmd == 'macros' then
         quetz.call('open_main_panel', 'macros')
+
+    elseif cmd == 'quickbar' then
+        quetz.call('open_main_panel', 'quickbar')
+
+    elseif cmd == 'qb' then
+        quick_engine.handle_command(args)
+        sync_quickbar()
+
+    elseif cmd == 'togglelock' then
+        toggle_lock_target(tonumber(args[1]))
+
+    elseif cmd == 'autorun' then
+        local a = args[1] and args[1]:lower() or 'off'
+        set_autorun(a == 'on' or a == '1' or a == 'true')
+
+    elseif cmd == 'marktarget' then
+        local tid = last_target_id
+        local mob = (tid and tid ~= 0) and windower.ffxi.get_mob_by_id(tid) or nil
+        if not mob then
+            mob = windower.ffxi.get_mob_by_target and windower.ffxi.get_mob_by_target('t') or nil
+        end
+        if mob and mob.id and mob.id ~= 0 then
+            quick_engine.mark_target(mob.id, mob.name or 'Target')
+            quetz.call('set_marked_target', mob.id)
+            say('Marked: ' .. (mob.name or 'Target'))
+            sync_quickbar()
+        else
+            say('No target to mark')
+        end
+
+    elseif cmd == 'clearmark' then
+        quick_engine.clear_mark()
+        quetz.call('set_marked_target', 0)
+        say('Cleared mark')
+        sync_quickbar()
 
     elseif cmd == 'setslot' then
         set_custom_slot(args)

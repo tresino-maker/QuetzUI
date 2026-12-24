@@ -16,6 +16,7 @@ data/maps/
 
 # Personal user config / saved gear sets
 data/bars.lua
+data/quickbar.lua
 data/main_menu.lua
 data/saved_sets.lua
 data/gs_sets/

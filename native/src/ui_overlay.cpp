@@ -1,5 +1,6 @@
 #include "ui_overlay.h"
 #include "ui_main_menu.h"
+#include "ui_quick_bar.h"
 #include "ui_assets.h"
 #include "ffxi_map.h"
 
@@ -103,6 +104,8 @@ ActionMenuPage g_menu_page = ActionMenuPage::Root;
 std::vector<PartyFontOption> g_party_fonts;
 ImFont* g_macro_font = nullptr;
 std::atomic<int> g_party_font_idx{ 0 };
+std::atomic<uint32_t> g_marked_target_id{ 0 };
+bool g_autorun_active = false;
 int g_menu_cursor = 0;
 bool g_menu_scroll_to_cursor = false;
 int g_menu_open_frame = 0;
@@ -992,6 +995,11 @@ void RenderTargetPlate() {
         }
         if (player_locked) {
             AddTextStrongOutlined(tdl, ImVec2(hx, hpos.y), IM_COL32(255, 178, 56, 255), "[LOCK-ON]");
+            hx += ImGui::CalcTextSize("[LOCK-ON]").x + 10.0f;
+        }
+        const uint32_t marked_id_tp = g_marked_target_id.load(std::memory_order_relaxed);
+        if (marked_id_tp != 0 && e.id == marked_id_tp) {
+            AddTextStrongOutlined(tdl, ImVec2(hx, hpos.y), IM_COL32(255, 224, 96, 255), "[MARKED]");
         }
         ImGui::Dummy(ImVec2(plate_w - 24.0f, ImGui::GetTextLineHeight()));
 
@@ -1536,9 +1544,11 @@ void RenderPartyList() {
         ImGui::Dummy(ImVec2(content_w, ImGui::GetTextLineHeight()));
         ImGui::Separator();
 
+        const uint32_t marked_id_pl = g_marked_target_id.load(std::memory_order_relaxed);
         for (size_t i = 0; i < party.size(); ++i) {
             const auto& m = party[i];
             const bool is_sel = (tid != 0 && m.id != 0 && m.id == tid);
+            const bool is_marked = (marked_id_pl != 0 && m.id != 0 && m.id == marked_id_pl);
             const bool can_target = (m.in_zone && m.id != 0);
 
             ImGui::PushID(static_cast<int>(i));
@@ -1570,6 +1580,10 @@ void RenderPartyList() {
             if (is_sel) {
                 dl->AddRectFilled(rmin, ImVec2(rmin.x + 4.0f, rmax.y), IM_COL32(76, 255, 136, 255));
                 dl->AddRect(rmin, rmax, IM_COL32(76, 255, 136, 150), 2.5f, 0, 1.5f);
+            }
+            if (is_marked) {
+                dl->AddRectFilled(ImVec2(rmax.x - 4.0f, rmin.y + 2.0f), ImVec2(rmax.x, rmax.y - 2.0f),
+                                  IM_COL32(255, 214, 78, 255), 1.5f);
             }
 
             // Build prefix + name
@@ -1630,8 +1644,26 @@ void RenderPartyList() {
                 const float tp_x = (tx0 + r_tp_w) - ImGui::CalcTextSize(tp_buf).x;
 
                 // Clip member name so long names never overlap HP value
-                dl->PushClipRect(ImVec2(rmin.x + pad_x - 2.0f, rmin.y), ImVec2(std::max(rmin.x + pad_x, hp_x - 8.0f), rmax.y), true);
-                AddTextStrongOutlined(dl, ImVec2(rmin.x + pad_x, top_y), name_col, label.c_str());
+                float name_x = rmin.x + pad_x;
+                if (is_marked) {
+                    // Luminous Aht Urhgan 4-point golden-turquoise mark emblem
+                    const ImVec2 sc(name_x + 8.0f, top_y + ImGui::GetTextLineHeight() * 0.50f);
+                    const ImU32 sc_gold = IM_COL32(255, 214, 78, 255);
+                    const ImU32 sc_core = IM_COL32(96, 248, 238, 255);
+                    const float ro = 8.0f, ri = 3.0f;
+                    const ImVec2 pts[8] = {
+                        { sc.x,      sc.y - ro }, { sc.x + ri, sc.y - ri },
+                        { sc.x + ro, sc.y      }, { sc.x + ri, sc.y + ri },
+                        { sc.x,      sc.y + ro }, { sc.x - ri, sc.y + ri },
+                        { sc.x - ro, sc.y      }, { sc.x - ri, sc.y - ri },
+                    };
+                    dl->AddConvexPolyFilled(pts, 8, sc_gold);
+                    dl->AddPolyline(pts, 8, IM_COL32(0, 0, 0, 220), ImDrawFlags_Closed, 1.0f);
+                    dl->AddCircleFilled(sc, 2.2f, sc_core, 8);
+                    name_x += 20.0f;
+                }
+                dl->PushClipRect(ImVec2(name_x - 2.0f, rmin.y), ImVec2(std::max(name_x, hp_x - 8.0f), rmax.y), true);
+                AddTextStrongOutlined(dl, ImVec2(name_x, top_y), name_col, label.c_str());
                 dl->PopClipRect();
 
                 AddTextStrongOutlined(dl, ImVec2(hp_x, top_y), hp_col, hp_buf);
@@ -2913,6 +2945,18 @@ void SetMacroFont(ImFont* font) {
     g_macro_font = font;
 }
 
+ImFont* GetMacroFont() {
+    return g_macro_font;
+}
+
+void SetMarkedTargetId(uint32_t id) {
+    g_marked_target_id.store(id, std::memory_order_relaxed);
+}
+
+uint32_t GetMarkedTargetId() {
+    return g_marked_target_id.load(std::memory_order_relaxed);
+}
+
 void SetPartyFontIndex(int idx) {
     if (g_party_fonts.empty()) return;
     const int clamped = std::max(0, std::min(static_cast<int>(g_party_fonts.size()) - 1, idx));
@@ -3014,6 +3058,19 @@ void UpdateInputFlags() {
     const WORD hold_dpad = g_dpad_repeat.Update(active_intercept, g_pad.raw.buttons, now_time);
     const WORD bar_dpad  = static_cast<WORD>(edge_dpad | hold_dpad);
 
+    if (g_autorun_active && (in_event || !active_intercept ||
+                             std::abs(g_pad.raw.thumb_lx) > 12000 ||
+                             std::abs(g_pad.raw.thumb_ly) > 12000)) {
+        g_autorun_active = false;
+        PushCommand("quetz autorun off");
+    }
+
+    const bool qb_open = ui_quick_bar::IsOpen();
+    if (active_intercept && ui_quick_bar::IsHoldMode() && !main_open && !menu_open && !pad_bar_held && !diag_or_picker) {
+        const bool rb_now = (g_pad.raw.buttons & kBtnRightShoulder) != 0;
+        if (rb_now != qb_open) ui_quick_bar::SetOpen(rb_now);
+    }
+
     if (active_intercept && (g_pad.pressed_buttons != 0 || hold_dpad != 0)) {
         const WORD p = g_pad.pressed_buttons;
         const bool confirm_is_b = (g_host && g_host->controller_get_confirm_is_b)
@@ -3021,12 +3078,7 @@ void UpdateInputFlags() {
                                       : false;
         const WORD confirm_btn = confirm_is_b ? kBtnB : kBtnA;
         const WORD cancel_btn  = confirm_is_b ? kBtnA : kBtnB;
-
-        // LB / RB cycle targets only when Main Menu is closed (Macros uses LB/RB inside Main Menu).
-        if (!main_open) {
-            if (p & kBtnLeftShoulder) CycleTarget(-1);
-            if (p & kBtnRightShoulder) CycleTarget(1);
-        }
+        const bool rb_held     = (g_pad.raw.buttons & kBtnRightShoulder) != 0;
 
         if (pad_bar_held) {
             // Triggers held: always drive macro bar immediately (even if Action Menu is open).
@@ -3040,6 +3092,12 @@ void UpdateInputFlags() {
             ui_main_menu::HandleGamepadInput(p, hold_dpad, confirm_btn, cancel_btn);
         } else if (menu_open) {
             HandleActionMenuInput(p, hold_dpad, confirm_btn, cancel_btn);
+        } else if (ui_quick_bar::IsOpen()) {
+            if (!ui_quick_bar::IsHoldMode() && (p & kBtnRightShoulder)) {
+                ui_quick_bar::SetOpen(false);
+            } else {
+                ui_quick_bar::HandleCrossBarGamepad(p, g_pad.raw.buttons, rb_held);
+            }
         } else if (g_bar_dpad_active) {
             const int pal = g_active_palette;
             if (bar_dpad & kBtnDpadLeft)  g_selected_slot[pal] = WrapIndex(g_selected_slot[pal] - 1, kNumSlots);
@@ -3048,19 +3106,34 @@ void UpdateInputFlags() {
             if (bar_dpad & kBtnDpadDown)  g_active_set = WrapIndex(g_active_set + 1, kNumSets);
             if (p & confirm_btn)          FireMacroSlot(pal, g_selected_slot[pal]);
             if (p & kBtnX)                CycleTargetFilter();
+            if ((p & kBtnRightShoulder) && !ui_quick_bar::IsHoldMode()) ui_quick_bar::ToggleOpen();
             if ((p & kBtnStart) || (p & kBtnY)) ui_main_menu::Toggle();
         } else if (!diag_or_picker) {
-            if (p & kBtnDpadLeft)  CycleTarget(-1);
-            if (p & kBtnDpadRight) CycleTarget(1);
-            if (p & kBtnDpadUp)    CyclePartyTarget(-1);
-            if (p & kBtnDpadDown)  CyclePartyTarget(1);
-            if (p & kBtnX)         CycleTargetFilter();
-            if ((p & kBtnStart) || (p & kBtnY)) {
-                ui_main_menu::Toggle();
-            } else if ((p & confirm_btn) && HasTarget()) {
-                OpenTargetMenu();
-            } else if ((p & cancel_btn) && HasTarget()) {
-                ClearTarget();
+            if (p & kBtnRightShoulder) {
+                if (!ui_quick_bar::IsHoldMode()) ui_quick_bar::ToggleOpen();
+            } else if (p & kBtnLeftShoulder) {
+                if (HasTarget()) {
+                    g_autorun_active = false;
+                    uint32_t tid = GetEffectiveTargetIdCopy();
+                    PushCommand("quetz togglelock " + std::to_string(tid));
+                } else {
+                    g_autorun_active = !g_autorun_active;
+                    PushCommand(g_autorun_active ? "quetz autorun on" : "quetz autorun off");
+                    ShowToast(g_autorun_active ? "Autorun ON" : "Autorun OFF", 1.4);
+                }
+            } else {
+                if (p & kBtnDpadLeft)  CycleTarget(-1);
+                if (p & kBtnDpadRight) CycleTarget(1);
+                if (p & kBtnDpadUp)    CyclePartyTarget(-1);
+                if (p & kBtnDpadDown)  CyclePartyTarget(1);
+                if (p & kBtnX)         CycleTargetFilter();
+                if ((p & kBtnStart) || (p & kBtnY)) {
+                    ui_main_menu::Toggle();
+                } else if ((p & confirm_btn) && HasTarget()) {
+                    OpenTargetMenu();
+                } else if ((p & cancel_btn) && HasTarget()) {
+                    ClearTarget();
+                }
             }
         }
     }
@@ -3089,6 +3162,7 @@ void Render() {
         RenderPartyList();
         RenderMinimap();
         RenderBattleLog();
+        ui_quick_bar::RenderCrossBar();
         ui_main_menu::Render();
     }
     RenderDiagnosticsWindow();
@@ -3115,6 +3189,7 @@ void SetQuetzMode(bool enabled) {
         g_in_event.store(false, std::memory_order_relaxed);
         g_action_menu_open.store(false, std::memory_order_relaxed);
         g_picker_open = false;
+        ui_quick_bar::SetOpen(false);
         ui_main_menu::Close();
     }
     if (g_host) {
@@ -3140,6 +3215,7 @@ bool IsAnyVisible() {
            g_target_list_visible.load(std::memory_order_relaxed) ||
            g_party_list_visible.load(std::memory_order_relaxed) ||
            g_minimap_visible.load(std::memory_order_relaxed) ||
+           ui_quick_bar::IsOpen() ||
            ui_main_menu::IsOpen();
 }
 

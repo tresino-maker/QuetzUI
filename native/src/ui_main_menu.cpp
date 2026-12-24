@@ -1,4 +1,5 @@
 #include "ui_main_menu.h"
+#include "ui_quick_bar.h"
 #include "ui_assets.h"
 #include "ffxi_map.h"
 
@@ -32,6 +33,7 @@ enum class Panel {
     None = 0,
     Equipment,
     Macros,
+    QuickBar,
     Items,
     Magic,
     Abilities,
@@ -118,6 +120,7 @@ std::vector<ui_overlay::MainMenuItem> BuildDefaultMenuItems() {
     return {
         { "equip",     "Equipment",            "",                     true },
         { "macros",    "Macros",               "",                     true },
+        { "quickbar",  "Quick Bar [RB]",       "",                     true },
         { "items",     "Items",                "",                     true },
         { "magic",     "Magic",                "",                     true },
         { "abilities", "Abilities",            "",                     true },
@@ -218,6 +221,7 @@ int g_magic_bar_cursor = 0;       // 0..N-1=type pills, N=Sort pill
 Panel PanelFromId(const std::string& id) {
     if (id == "equip" || id == "equipment") return Panel::Equipment;
     if (id == "macros" || id == "macro") return Panel::Macros;
+    if (id == "quickbar" || id == "qb") return Panel::QuickBar;
     if (id == "items" || id == "item") return Panel::Items;
     if (id == "magic" || id == "spells") return Panel::Magic;
     if (id == "abilities" || id == "ja" || id == "ws") return Panel::Abilities;
@@ -1980,9 +1984,14 @@ bool IsOpen() {
 }
 
 bool IsTextInputActive() {
-    return g_open.load(std::memory_order_relaxed) &&
-           g_active_panel == Panel::Macros &&
-           (g_macro_typing || g_macro_request_kbd_focus >= 0 || g_book_typing || g_book_rename_req);
+    if (!g_open.load(std::memory_order_relaxed)) return false;
+    if (g_active_panel == Panel::Macros) {
+        return (g_macro_typing || g_macro_request_kbd_focus >= 0 || g_book_typing || g_book_rename_req);
+    }
+    if (g_active_panel == Panel::QuickBar) {
+        return ui_quick_bar::IsEditorTextInputActive();
+    }
+    return false;
 }
 
 void CancelTextInput() {
@@ -1990,6 +1999,7 @@ void CancelTextInput() {
     g_macro_request_kbd_focus = -1;
     g_book_rename_req = false;
     g_book_typing = false;
+    ui_quick_bar::CancelEditorTextInput();
 }
 
 void HandleGamepadInput(WORD pressed, WORD hold_dpad, WORD confirm_btn, WORD cancel_btn) {
@@ -2432,6 +2442,12 @@ void HandleGamepadInput(WORD pressed, WORD hold_dpad, WORD confirm_btn, WORD can
         return;
     }
 
+    if (g_active_panel == Panel::QuickBar) {
+        ui_quick_bar::HandleEditorGamepad(pressed, hold_dpad, confirm_btn, cancel_btn);
+        if (pressed & cancel_btn) g_active_panel = Panel::None;
+        return;
+    }
+
     // Drawer root navigation
     std::vector<ui_overlay::MainMenuItem> items;
     {
@@ -2598,11 +2614,13 @@ void Render() {
         const float drawer_w = g_edit_mode ? 300.0f : 250.0f;
         const float panel_w = (g_active_panel == Panel::Equipment)
                                   ? std::min(1060.0f, std::max(760.0f, io.DisplaySize.x - drawer_w - 44.0f))
-                                  : (g_active_panel == Panel::Macros)
-                                        ? 760.0f
-                                        : (g_active_panel == Panel::Map)
-                                              ? 544.0f
-                                              : 500.0f;
+                                  : (g_active_panel == Panel::QuickBar)
+                                        ? 860.0f
+                                        : (g_active_panel == Panel::Macros)
+                                              ? 760.0f
+                                              : (g_active_panel == Panel::Map)
+                                                    ? 544.0f
+                                                    : 500.0f;
         ImGui::SetNextWindowPos(ImVec2(20.0f + drawer_w + 12.0f, io.DisplaySize.y - 24.0f),
                                 ImGuiCond_Always, ImVec2(0.0f, 1.0f));
         ImGui::SetNextWindowSize(ImVec2(panel_w, 0.0f), ImGuiCond_Always);
@@ -2618,6 +2636,7 @@ void Render() {
             switch (g_active_panel) {
                 case Panel::Equipment: title = "EQUIPMENT & GEARSWAP"; break;
                 case Panel::Macros:    title = "MACROS"; break;
+                case Panel::QuickBar:  title = "QUICK CROSS-BAR [RB]"; break;
                 case Panel::Items:     title = "ITEMS"; break;
                 case Panel::Magic:     title = "MAGIC"; break;
                 case Panel::Abilities: title = "ABILITIES & WS"; break;
@@ -2640,6 +2659,7 @@ void Render() {
             switch (g_active_panel) {
                 case Panel::Equipment: RenderEquipmentPanel(); break;
                 case Panel::Macros:    RenderMacroPanel(); break;
+                case Panel::QuickBar:  ui_quick_bar::RenderEditorPanel(); break;
                 case Panel::Items:
                 case Panel::Magic:
                 case Panel::Abilities: RenderActionListPanel(); break;

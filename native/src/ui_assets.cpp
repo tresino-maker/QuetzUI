@@ -213,6 +213,7 @@ ImTextureID GetMenuIcon(const char* menu_id) {
     int idx = -1;
     if (std::strcmp(menu_id, "equip") == 0 || std::strcmp(menu_id, "equipment") == 0) idx = MI_Equip;
     else if (std::strcmp(menu_id, "macros") == 0 || std::strcmp(menu_id, "macro") == 0) idx = MI_Macros;
+    else if (std::strcmp(menu_id, "quickbar") == 0 || std::strcmp(menu_id, "qb") == 0) idx = MI_Abilities;
     else if (std::strcmp(menu_id, "items") == 0 || std::strcmp(menu_id, "item") == 0) idx = MI_Items;
     else if (std::strcmp(menu_id, "magic") == 0 || std::strcmp(menu_id, "spells") == 0) idx = MI_Magic;
     else if (std::strcmp(menu_id, "abilities") == 0 || std::strcmp(menu_id, "ja") == 0 || std::strcmp(menu_id, "ws") == 0) idx = MI_Abilities;
