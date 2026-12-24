@@ -1536,51 +1536,49 @@ void RenderBuffBar() {
 
         const ImU32 border = ElementBorderColor(b.element);
         ImU32 bg;
-        ImU32 txt_col;
         ImU32 fill = border;
-        bool is_white_bg = false;
+        const ImU32 txt_col = IM_COL32(246, 250, 255, 255);
+        int sheen_alpha = 26;
 
         if (b.is_debuff) {
-            bg = IM_COL32(8, 8, 10, 242);
-            txt_col = IM_COL32(255, 255, 255, 255);
+            bg = IM_COL32(16, 16, 20, 244);     // Debuff: Obsidian Black
+            sheen_alpha = 16;
         } else if (rem >= 0.0f && rem < 30.0f) {
-            bg = IM_COL32(168, 28, 30, 232);    // < 30s: Red
-            txt_col = IM_COL32(255, 255, 255, 255);
+            bg = IM_COL32(168, 28, 30, 234);    // < 30s: Crimson Red
         } else if (rem >= 0.0f && rem < 90.0f) {
-            bg = IM_COL32(196, 160, 22, 235);   // < 1m30s: Yellow
-            txt_col = IM_COL32(255, 255, 255, 255);
+            bg = IM_COL32(194, 152, 20, 236);   // < 1m30s: Amber Gold
         } else if (rem >= 0.0f && rem < 180.0f) {
-            bg = IM_COL32(28, 136, 62, 232);    // < 3m: Green
-            txt_col = IM_COL32(255, 255, 255, 255);
+            bg = IM_COL32(26, 134, 62, 234);    // < 3m: Emerald Green
         } else if (rem >= 0.0f && rem < 300.0f) {
-            bg = IM_COL32(34, 96, 188, 232);    // < 5m: Blue
-            txt_col = IM_COL32(255, 255, 255, 255);
+            bg = IM_COL32(36, 108, 204, 234);   // < 5m: Azure Blue
         } else {
-            bg = IM_COL32(238, 242, 248, 238);  // >= 5m or permanent: White
-            txt_col = IM_COL32(16, 20, 28, 255);
-            is_white_bg = true;
-            if (b.element == 6 || b.element < 0) fill = IM_COL32(95, 110, 135, 220);
+            bg = IM_COL32(22, 33, 52, 238);     // >= 5m or permanent: QuetzUI Slate-Navy
         }
 
+        // Stylized pill: offset drop shadow, rounded base, top glass sheen, inner bevel, elemental border.
+        dl->AddRectFilled(ImVec2(p0.x + 2.0f, p0.y + 2.0f), ImVec2(p1.x + 2.0f, p1.y + 2.0f),
+                          IM_COL32(0, 0, 0, 125), 6.0f);
         dl->AddRectFilled(p0, p1, bg, 6.0f);
-        dl->AddRect(p0, p1, border, 6.0f, 0, 3.5f);
+        dl->AddRectFilled(ImVec2(p0.x + 3.0f, p0.y + 2.0f),
+                          ImVec2(p1.x - 3.0f, p0.y + pill_h * 0.44f),
+                          IM_COL32(255, 255, 255, sheen_alpha), 4.0f);
+        dl->AddRect(ImVec2(p0.x + 2.0f, p0.y + 2.0f), ImVec2(p1.x - 2.0f, p1.y - 2.0f),
+                    IM_COL32(0, 0, 0, 110), 4.0f, 0, 1.0f);
+        dl->AddRect(p0, p1, border, 6.0f, 0, 3.0f);
+
         const ImVec2 tpos(p0.x + (pw - ts.x) * 0.5f, p0.y + (pill_h - 8.0f - ts.y) * 0.5f);
-        if (is_white_bg) {
-            dl->AddText(buff_font, font_sz, tpos, txt_col, label);
-        } else {
-            const ImU32 outline = IM_COL32(0, 0, 0, 235);
-            dl->AddText(buff_font, font_sz, ImVec2(tpos.x - 1.5f, tpos.y), outline, label);
-            dl->AddText(buff_font, font_sz, ImVec2(tpos.x + 1.5f, tpos.y), outline, label);
-            dl->AddText(buff_font, font_sz, ImVec2(tpos.x, tpos.y - 1.5f), outline, label);
-            dl->AddText(buff_font, font_sz, ImVec2(tpos.x, tpos.y + 1.5f), outline, label);
-            dl->AddText(buff_font, font_sz, ImVec2(tpos.x + 1.5f, tpos.y + 1.5f), outline, label);
-            dl->AddText(buff_font, font_sz, tpos, txt_col, label);
-        }
+        const ImU32 outline = IM_COL32(0, 0, 0, 235);
+        dl->AddText(buff_font, font_sz, ImVec2(tpos.x - 1.5f, tpos.y), outline, label);
+        dl->AddText(buff_font, font_sz, ImVec2(tpos.x + 1.5f, tpos.y), outline, label);
+        dl->AddText(buff_font, font_sz, ImVec2(tpos.x, tpos.y - 1.5f), outline, label);
+        dl->AddText(buff_font, font_sz, ImVec2(tpos.x, tpos.y + 1.5f), outline, label);
+        dl->AddText(buff_font, font_sz, ImVec2(tpos.x + 1.5f, tpos.y + 1.5f), outline, label);
+        dl->AddText(buff_font, font_sz, tpos, txt_col, label);
 
         if (rem >= 0.0f && b.duration > 0.5f) {
             const float frac = std::max(0.0f, std::min(1.0f, rem / b.duration));
-            const ImU32 track = is_white_bg ? IM_COL32(170, 180, 195, 200) : IM_COL32(10, 14, 22, 220);
-            dl->AddRectFilled(ImVec2(p0.x + 6.0f, p1.y - 8.0f), ImVec2(p1.x - 6.0f, p1.y - 3.0f), track, 2.0f);
+            dl->AddRectFilled(ImVec2(p0.x + 6.0f, p1.y - 8.0f), ImVec2(p1.x - 6.0f, p1.y - 3.0f),
+                              IM_COL32(10, 14, 22, 220), 2.0f);
             if (frac > 0.0f) {
                 dl->AddRectFilled(ImVec2(p0.x + 6.0f, p1.y - 8.0f),
                                   ImVec2(p0.x + 6.0f + (pw - 12.0f) * frac, p1.y - 3.0f), fill, 2.0f);
