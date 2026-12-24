@@ -947,8 +947,8 @@ void RenderTargetPlate() {
     const ImVec4 col = KindColorVec(e.kind);
     ImGui::PushStyleColor(ImGuiCol_Border, col);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 2.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 9.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 6.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 6.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(6.0f, 4.0f));
 
     int player_status = 0;
     uint32_t player_target_index = 0;
@@ -963,16 +963,11 @@ void RenderTargetPlate() {
     if (ImGui::Begin("##QuetzTargetPlate", nullptr, flags)) {
         PaintCurrentWindowBackdrop();
 
-        ImFont* active_font = nullptr;
-        if (!g_party_fonts.empty()) {
-            const int fi = std::max(0, std::min(static_cast<int>(g_party_fonts.size()) - 1,
-                                                g_party_font_idx.load(std::memory_order_relaxed)));
-            active_font = g_party_fonts[fi].font;
-        }
+        ImFont* active_font = g_macro_font;
         if (active_font) {
             ImGui::PushFont(active_font);
         } else {
-            ImGui::SetWindowFontScale(1.50f);
+            ImGui::SetWindowFontScale(1.15f);
         }
 
         ImDrawList* tdl = ImGui::GetWindowDrawList();
@@ -980,31 +975,49 @@ void RenderTargetPlate() {
         std::string hdr = std::string("[") + KindTag(e.kind) + "]  " + e.name;
         const ImU32 kind_u32 = KindColorU32(e.kind, 255);
         AddTextStrongOutlined(tdl, hpos, kind_u32, hdr.c_str());
-        float hx = hpos.x + ImGui::CalcTextSize(hdr.c_str()).x + 20.0f;
+        float hx = hpos.x + ImGui::CalcTextSize(hdr.c_str()).x + 16.0f;
 
         char dist_buf[32];
         std::snprintf(dist_buf, sizeof(dist_buf), "%.1fy", e.distance);
         AddTextStrongOutlined(tdl, ImVec2(hx, hpos.y), IM_COL32(246, 242, 232, 255), dist_buf);
-        hx += ImGui::CalcTextSize(dist_buf).x + 18.0f;
+        hx += ImGui::CalcTextSize(dist_buf).x + 14.0f;
 
         if (e.claim_id != 0) {
             AddTextStrongOutlined(tdl, ImVec2(hx, hpos.y), IM_COL32(255, 145, 76, 255), "[CLAIMED]");
-            hx += ImGui::CalcTextSize("[CLAIMED]").x + 12.0f;
+            hx += ImGui::CalcTextSize("[CLAIMED]").x + 10.0f;
         }
         if (e.status == 1) {
             AddTextStrongOutlined(tdl, ImVec2(hx, hpos.y), IM_COL32(255, 72, 72, 255), "[ENGAGED]");
-            hx += ImGui::CalcTextSize("[ENGAGED]").x + 12.0f;
+            hx += ImGui::CalcTextSize("[ENGAGED]").x + 10.0f;
         }
         if (player_locked) {
             AddTextStrongOutlined(tdl, ImVec2(hx, hpos.y), IM_COL32(255, 178, 56, 255), "[LOCK-ON]");
         }
-        ImGui::Dummy(ImVec2(plate_w - 32.0f, ImGui::GetTextLineHeight()));
+        ImGui::Dummy(ImVec2(plate_w - 24.0f, ImGui::GetTextLineHeight()));
+
+        // Row 2: Crystalline HP bar + compact action buttons on the same line (~53px total window height)
+        const char* act_lbl = nullptr;
+        int act_mode = 0; // 0=none, 1=disengage, 2=engage, 3=talk
+        if (e.kind == EntityKind::Enemy) {
+            if (player_status == 1 && e.index == player_target_index) { act_lbl = "Disengage"; act_mode = 1; }
+            else if (player_status == 1) { act_lbl = "Switch"; act_mode = 2; }
+            else { act_lbl = "Attack"; act_mode = 2; }
+        } else if (e.kind == EntityKind::Npc) {
+            act_lbl = "Talk";
+            act_mode = 3;
+        }
+
+        const float btn_pad_x = 7.0f;
+        float btn_reserve = ImGui::CalcTextSize("Actions").x + btn_pad_x * 2.0f +
+                            ImGui::CalcTextSize("Clear").x + btn_pad_x * 2.0f + 14.0f;
+        if (act_lbl) btn_reserve += ImGui::CalcTextSize(act_lbl).x + btn_pad_x * 2.0f + 6.0f;
+        if (player_locked) btn_reserve += ImGui::CalcTextSize("Unlock").x + btn_pad_x * 2.0f + 6.0f;
 
         char hp_overlay[32];
         std::snprintf(hp_overlay, sizeof(hp_overlay), "%d%%", e.hpp);
         {
-            const float hp_w = plate_w - 32.0f;
-            const float hp_h = 24.0f;
+            const float hp_w = std::max(180.0f, plate_w - 24.0f - btn_reserve);
+            const float hp_h = 18.0f;
             const float hp_frac = std::max(0.0f, std::min(1.0f, e.hpp / 100.0f));
             const ImVec2 bp0 = ImGui::GetCursorScreenPos();
             const ImVec2 bp1(bp0.x + hp_w, bp0.y + hp_h);
@@ -1016,33 +1029,29 @@ void RenderTargetPlate() {
             ImGui::Dummy(ImVec2(hp_w, hp_h));
         }
 
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 3.0f));
-        if (ImGui::Button("Actions")) {
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(btn_pad_x, 1.0f));
+        ImGui::SameLine(0.0f, 8.0f);
+        if (ImGui::SmallButton("Actions")) {
             OpenTargetMenu();
         }
-        if (e.kind == EntityKind::Enemy) {
+        if (act_lbl) {
             ImGui::SameLine();
-            if (player_status == 1 && e.index == player_target_index) {
-                if (ImGui::Button("Disengage")) PushCommand("input /attackoff");
-            } else if (player_status == 1) {
-                if (ImGui::Button("Switch")) PushCommand("quetz engage " + std::to_string(e.id));
-            } else {
-                if (ImGui::Button("Attack")) PushCommand("quetz engage " + std::to_string(e.id));
+            if (ImGui::SmallButton(act_lbl)) {
+                if (act_mode == 1) PushCommand("input /attackoff");
+                else if (act_mode == 2) PushCommand("quetz engage " + std::to_string(e.id));
+                else if (act_mode == 3) PushCommand("quetz interact " + std::to_string(e.id));
             }
-        } else if (e.kind == EntityKind::Npc) {
-            ImGui::SameLine();
-            if (ImGui::Button("Talk")) PushCommand("quetz interact " + std::to_string(e.id));
         }
         if (player_locked) {
             ImGui::SameLine();
-            if (ImGui::Button("Unlock")) PushCommand("quetz unlock");
+            if (ImGui::SmallButton("Unlock")) PushCommand("quetz unlock");
         }
         ImGui::SameLine();
-        if (ImGui::Button("Clear")) ClearTarget();
+        if (ImGui::SmallButton("Clear")) ClearTarget();
         ImGui::PopStyleVar();
 
         if (active_font) ImGui::PopFont();
-        DecorateCurrentWindow(IM_COL32(255, 245, 224, 248), 24.0f, 5.0f);
+        DecorateCurrentWindow(IM_COL32(255, 245, 224, 248), 16.0f, 4.0f);
     }
     ImGui::End();
     ImGui::PopStyleVar(3);
