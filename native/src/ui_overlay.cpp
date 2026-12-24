@@ -1480,9 +1480,12 @@ void RenderBuffBar() {
     }
     if (buffs.empty()) return;
 
-    // Show debuffs first so dangerous ailments are never buried behind long buffs.
-    std::stable_partition(buffs.begin(), buffs.end(), [](const BuffEntry& b) {
-        return b.is_debuff;
+    // Arrange longest/permanent on the left, shortest remaining time on the rightmost.
+    std::stable_sort(buffs.begin(), buffs.end(), [](const BuffEntry& a, const BuffEntry& b) {
+        const float ra = (a.remaining >= 0.0f) ? a.remaining : 1e9f;
+        const float rb = (b.remaining >= 0.0f) ? b.remaining : 1e9f;
+        if (ra != rb) return ra > rb;
+        return a.id < b.id;
     });
 
     const ImGuiIO& io = ImGui::GetIO();
