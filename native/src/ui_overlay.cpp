@@ -101,6 +101,7 @@ constexpr int kMenuPageSize = 10;
 enum class ActionMenuPage { Root = 0, Magic, JobAbilities, WeaponSkills, Items, Trusts };
 ActionMenuPage g_menu_page = ActionMenuPage::Root;
 std::vector<PartyFontOption> g_party_fonts;
+ImFont* g_macro_font = nullptr;
 std::atomic<int> g_party_font_idx{ 0 };
 int g_menu_cursor = 0;
 bool g_menu_scroll_to_cursor = false;
@@ -946,8 +947,8 @@ void RenderTargetPlate() {
     const ImVec4 col = KindColorVec(e.kind);
     ImGui::PushStyleColor(ImGuiCol_Border, col);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 2.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 14.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f, 10.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16.0f, 9.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 6.0f));
 
     int player_status = 0;
     uint32_t player_target_index = 0;
@@ -970,9 +971,8 @@ void RenderTargetPlate() {
         }
         if (active_font) {
             ImGui::PushFont(active_font);
-            ImGui::SetWindowFontScale(1.18f);
         } else {
-            ImGui::SetWindowFontScale(1.85f);
+            ImGui::SetWindowFontScale(1.50f);
         }
 
         ImDrawList* tdl = ImGui::GetWindowDrawList();
@@ -998,13 +998,13 @@ void RenderTargetPlate() {
         if (player_locked) {
             AddTextStrongOutlined(tdl, ImVec2(hx, hpos.y), IM_COL32(255, 178, 56, 255), "[LOCK-ON]");
         }
-        ImGui::Dummy(ImVec2(plate_w - 36.0f, ImGui::GetTextLineHeight()));
+        ImGui::Dummy(ImVec2(plate_w - 32.0f, ImGui::GetTextLineHeight()));
 
         char hp_overlay[32];
         std::snprintf(hp_overlay, sizeof(hp_overlay), "%d%%", e.hpp);
         {
-            const float hp_w = plate_w - 36.0f;
-            const float hp_h = 34.0f;
+            const float hp_w = plate_w - 32.0f;
+            const float hp_h = 24.0f;
             const float hp_frac = std::max(0.0f, std::min(1.0f, e.hpp / 100.0f));
             const ImVec2 bp0 = ImGui::GetCursorScreenPos();
             const ImVec2 bp1(bp0.x + hp_w, bp0.y + hp_h);
@@ -1016,7 +1016,7 @@ void RenderTargetPlate() {
             ImGui::Dummy(ImVec2(hp_w, hp_h));
         }
 
-        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f, 6.0f));
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10.0f, 3.0f));
         if (ImGui::Button("Actions")) {
             OpenTargetMenu();
         }
@@ -2722,10 +2722,15 @@ void RenderActionBar() {
     const int pal = g_active_palette;
     const int sel = g_selected_slot[pal];
     const ImVec4 accent = (pal == 0) ? ImVec4(0.35f, 0.72f, 1.00f, 1.0f) : ImVec4(1.00f, 0.78f, 0.30f, 1.0f);
+    const ImU32 accent_u32 = (pal == 0) ? IM_COL32(115, 212, 255, 255) : IM_COL32(255, 212, 92, 255);
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 9.0f));
     if (ImGui::Begin("##QuetzTopMacroBar", nullptr, flags)) {
-        ImGui::SetWindowFontScale(1.20f);
+        if (g_macro_font) {
+            ImGui::PushFont(g_macro_font);
+        } else {
+            ImGui::SetWindowFontScale(1.0f);
+        }
         {
             const ImVec2 bwp = ImGui::GetWindowPos();
             const ImVec2 bws = ImGui::GetWindowSize();
@@ -2733,11 +2738,12 @@ void RenderActionBar() {
             g_bar_bottom_y = bwp.y + bws.y;
         }
         PaintCurrentWindowBackdrop();
+        ImDrawList* bdl = ImGui::GetWindowDrawList();
         ImGui::TextColored(accent, pal == 0 ? "[CTRL / LT]" : "[ALT / RT]");
         ImGui::SameLine();
-        ImGui::TextColored(ImVec4(0.75f, 0.88f, 1.0f, 1.0f), "[Book %d: %s]", book_idx + 1, book_name.c_str());
+        ImGui::TextColored(ImVec4(0.94f, 0.82f, 0.48f, 1.0f), "[Book %d: %s]", book_idx + 1, book_name.c_str());
         ImGui::SameLine();
-        ImGui::Text("Set %d/%d", g_active_set + 1, kNumSets);
+        ImGui::TextColored(ImVec4(0.95f, 0.92f, 0.84f, 1.0f), "Set %d/%d", g_active_set + 1, kNumSets);
         ImGui::SameLine();
         if (g_bar_dpad_active) {
             ImGui::TextColored(ImVec4(0.35f, 1.0f, 0.55f, 1.0f), "| [D-PAD ACTIVE]");
@@ -2751,27 +2757,50 @@ void RenderActionBar() {
             if (i > 0) ImGui::SameLine(0.0f, 5.0f);
             const auto& slot = slots[i];
             const bool is_sel = (i == sel);
-            std::string btn = std::string(SlotKeyLabel(i)) + "\n" + (slot.label.empty() ? "-" : slot.label);
 
             ImGui::PushID(i);
             if (is_sel) {
                 ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.0f);
                 ImGui::PushStyleColor(ImGuiCol_Border, accent);
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.22f, 0.36f, 0.54f, 0.96f));
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.36f, 0.56f, 0.96f));
             } else if (slot.command.empty()) {
-                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.13f, 0.18f, 0.70f));
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.06f, 0.10f, 0.18f, 0.72f));
             }
 
-            if (ImGui::Button(btn.c_str(), ImVec2(102.0f, 54.0f))) {
+            if (ImGui::Button("##slot", ImVec2(102.0f, 54.0f))) {
                 g_selected_slot[pal] = i;
                 if (!slot.command.empty()) PushCommand(slot.command);
             }
+            const ImVec2 bmin = ImGui::GetItemRectMin();
+            const ImVec2 bmax = ImGui::GetItemRectMax();
+            const float bw = bmax.x - bmin.x;
+
+            // Draw subtle gemstone facet sheen UNDERNEATH the text so labels stay razor-sharp.
             if (!slot.command.empty() || is_sel) {
-                ui_assets::DrawGemSheen(ImGui::GetWindowDrawList(),
-                                        ImGui::GetItemRectMin(),
-                                        ImGui::GetItemRectMax(),
-                                        IM_COL32(255, 255, 255, is_sel ? 110 : 65));
+                ui_assets::DrawGemSheen(bdl, bmin, bmax,
+                                        IM_COL32(255, 255, 255, is_sel ? 85 : 48));
             }
+
+            const char* key_lbl = SlotKeyLabel(i);
+            const char* act_lbl = slot.label.empty() ? "-" : slot.label.c_str();
+            const ImVec2 ksz = ImGui::CalcTextSize(key_lbl);
+            const ImVec2 asz = ImGui::CalcTextSize(act_lbl);
+
+            bdl->PushClipRect(ImVec2(bmin.x + 4.0f, bmin.y + 2.0f),
+                              ImVec2(bmax.x - 4.0f, bmax.y - 2.0f), true);
+            const ImU32 key_col = is_sel ? accent_u32 : IM_COL32(236, 206, 134, 245);
+            AddTextStrongOutlined(bdl,
+                                  ImVec2(bmin.x + (bw - ksz.x) * 0.5f, bmin.y + 6.0f),
+                                  key_col, key_lbl);
+            const float act_x = (asz.x <= bw - 10.0f)
+                                    ? (bmin.x + (bw - asz.x) * 0.5f)
+                                    : (bmin.x + 5.0f);
+            const ImU32 act_col = slot.command.empty()
+                                      ? IM_COL32(165, 175, 195, 190)
+                                      : IM_COL32(250, 246, 236, 255);
+            AddTextStrongOutlined(bdl, ImVec2(act_x, bmin.y + 27.0f), act_col, act_lbl);
+            bdl->PopClipRect();
+
             if (is_sel) { ImGui::PopStyleColor(2); ImGui::PopStyleVar(); }
             else if (slot.command.empty()) { ImGui::PopStyleColor(); }
 
@@ -2797,6 +2826,7 @@ void RenderActionBar() {
         }
         ImGui::SameLine(0.0f, 7.0f);
         if (ImGui::Button("+##AssignBtn", ImVec2(38.0f, 54.0f))) g_picker_open = true;
+        if (g_macro_font) ImGui::PopFont();
         DecorateCurrentWindow(IM_COL32(255, 245, 224, 248), 18.0f, 4.0f);
     }
     ImGui::End();
@@ -2868,6 +2898,10 @@ void SetPartyFonts(const std::vector<PartyFontOption>& fonts) {
             g_party_font_idx.store(0, std::memory_order_relaxed);
         }
     }
+}
+
+void SetMacroFont(ImFont* font) {
+    g_macro_font = font;
 }
 
 void SetPartyFontIndex(int idx) {

@@ -436,6 +436,23 @@ int PayloadInit(const QuetzHostAPI* host, IDirect3DDevice8* device, HWND hwnd) {
     }
     ui_overlay::SetPartyFonts(party_fonts);
 
+    ImFont* macro_font = nullptr;
+    static const char* kMacroFontPaths[] = {
+        "C:\\Windows\\Fonts\\palab.ttf",
+        "C:\\Windows\\Fonts\\ANTQUAB.TTF",
+        "C:\\Windows\\Fonts\\segoeuib.ttf",
+    };
+    for (const char* path : kMacroFontPaths) {
+        ImFontConfig mcfg;
+        mcfg.OversampleH = 3;
+        mcfg.OversampleV = 2;
+        if (ImFont* f = io.Fonts->AddFontFromFileTTF(path, 17.0f, &mcfg)) {
+            macro_font = f;
+            break;
+        }
+    }
+    ui_overlay::SetMacroFont(macro_font);
+
     if (!ImGui_ImplWin32_Init(hwnd)) {
         ImGui::DestroyContext();
         return 0;
@@ -503,6 +520,7 @@ void PayloadShutdown() {
     g_hwnd = nullptr;
     ui_assets::Shutdown();
     ffxi_map::Shutdown();
+    ui_overlay::SetMacroFont(nullptr);
     ui_overlay::SetPartyFonts({});
     if (g_imgui_ready) {
         ImGui_ImplDX8_Shutdown();
