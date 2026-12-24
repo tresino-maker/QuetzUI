@@ -386,6 +386,10 @@ int PayloadInit(const QuetzHostAPI* host, IDirect3DDevice8* device, HWND hwnd) {
     if (host && host->controller_set_confirm_is_b) {
         host->controller_set_confirm_is_b(0); // Default A=Confirm, B=Cancel on payload load
     }
+    if (ui_overlay::IsQuetzMode() && host) {
+        if (host->controller_set_intercept) host->controller_set_intercept(1);
+        if (host->set_native_ui_hidden) host->set_native_ui_hidden(1);
+    }
     EnsureLuaBindings();
 
     IMGUI_CHECKVERSION();
@@ -649,6 +653,28 @@ int PayloadDispatchLua(lua_State* L, const char* fn) {
         ui_overlay::SetActiveSet(static_cast<int>(g_lua.checkinteger(L, 1)) - 1);
         return 0;
     }
+    if (std::strcmp(fn, "set_macro_books_meta") == 0) {
+        if (!IsTable(L, 1)) return 0;
+        ui_overlay::MacroBooksMeta meta;
+        const int ab = GetInt(L, 1, "active_book");
+        meta.active_book = (ab >= 1 && ab <= ui_overlay::kNumBooks) ? (ab - 1) : 0;
+        g_lua.getfield(L, 1, "names");
+        if (IsTable(L, -1)) {
+            const int ni = g_lua.gettop(L);
+            for (int i = 0; i < ui_overlay::kNumBooks; ++i) {
+                g_lua.rawgeti(L, ni, i + 1);
+                if (g_lua.isstring(L, -1)) {
+                    size_t len = 0;
+                    const char* s = g_lua.tolstring(L, -1, &len);
+                    if (s && len > 0) meta.names[i].assign(s, len);
+                }
+                Pop(L, 1);
+            }
+        }
+        Pop(L, 1);
+        ui_overlay::SetMacroBooksMeta(meta);
+        return 0;
+    }
     if (std::strcmp(fn, "get_active_set") == 0) {
         g_lua.pushinteger(L, ui_overlay::GetActiveSet() + 1);
         return 1;
@@ -799,6 +825,12 @@ int PayloadDispatchLua(lua_State* L, const char* fn) {
                 b.duration = GetFlt(L, idx, "duration");
                 g_lua.getfield(L, idx, "is_debuff");
                 b.is_debuff = (g_lua.toboolean(L, -1) != 0);
+                Pop(L, 1);
+                b.element = -1;
+                g_lua.getfield(L, idx, "element");
+                if (g_lua.isnumber(L, -1)) {
+                    b.element = static_cast<int>(g_lua.tointeger(L, -1));
+                }
                 Pop(L, 1);
                 list.push_back(std::move(b));
             }

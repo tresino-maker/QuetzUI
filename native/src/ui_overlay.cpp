@@ -30,10 +30,10 @@ constexpr WORD kBtnY             = 0x8000;
 
 const QuetzHostAPI* g_host = nullptr;
 
-std::atomic<bool> g_visible{ true };                 // Diagnostics window (F9)
+std::atomic<bool> g_visible{ false };                // Diagnostics window (F9)
 std::atomic<bool> g_bar_pinned{ false };             // Pin top macro bar (F8)
 std::atomic<bool> g_pinned_bar_direct_dpad{ true };  // Pinned bar accepts D-Pad directly
-std::atomic<bool> g_quetz_mode{ false };             // Hide native UI + intercept controller (F10)
+std::atomic<bool> g_quetz_mode{ true };              // Hide native UI + intercept controller (F10)
 std::atomic<bool> g_in_event{ false };               // Auto-paused during player.status == 4
 std::atomic<bool> g_target_list_visible{ true };     // Nearby Targets panel (F7)
 std::atomic<bool> g_party_list_visible{ true };      // Persistent Party List HUD (F6)
@@ -54,6 +54,8 @@ struct BattleLogItem {
 std::mutex g_data_mutex;
 PlayerState g_player;
 std::array<MacroSet, kNumSets> g_book{};
+MacroBooksMeta g_books_meta{};
+uint32_t g_book_version = 0;
 std::vector<ActionEntry> g_action_catalog;
 LearnedActions g_learned;
 std::vector<EntityInfo> g_entities;
@@ -66,7 +68,7 @@ CastState g_cast;
 double g_cast_start_time = 0.0;
 double g_cast_end_time = 0.0;
 std::vector<BattleLogItem> g_battle_log;
-float g_battle_log_hold_sec = 2.0f;
+float g_battle_log_hold_sec = 5.0f;
 float g_action_menu_top_y = 0.0f;
 bool g_castbar_visible_this_frame = false;
 uint32_t g_server_target_id = 0;
@@ -164,7 +166,7 @@ ImVec2 g_last_mouse_pos{ -1.0f, -1.0f };
 double g_last_mouse_move_time = -100.0;
 
 // Persistent Minimap state (FFXIDB-style radar)
-std::atomic<bool> g_minimap_visible{ true };
+std::atomic<bool> g_minimap_visible{ false };
 float g_minimap_zoom = 2.5f;
 float g_minimap_size = 216.0f;
 float g_minimap_opacity = 0.90f;
@@ -1437,6 +1439,34 @@ void RenderCastBar() {
     ImGui::PopStyleColor();
 }
 
+ImU32 ElementBorderColor(int elem) {
+    switch (elem) {
+        case 0: return IM_COL32(255, 74, 46, 255);   // Fire
+        case 1: return IM_COL32(115, 228, 255, 255); // Ice
+        case 2: return IM_COL32(62, 228, 108, 255);  // Wind
+        case 3: return IM_COL32(218, 154, 42, 255);  // Earth
+        case 4: return IM_COL32(218, 112, 255, 255); // Lightning
+        case 5: return IM_COL32(46, 138, 255, 255);  // Water
+        case 6: return IM_COL32(255, 248, 200, 255); // Light
+        case 7: return IM_COL32(138, 42, 168, 255);  // Dark
+        default: return IM_COL32(135, 145, 160, 225);
+    }
+}
+
+const char* ElementName(int elem) {
+    switch (elem) {
+        case 0: return "Fire";
+        case 1: return "Ice";
+        case 2: return "Wind";
+        case 3: return "Earth";
+        case 4: return "Lightning";
+        case 5: return "Water";
+        case 6: return "Light";
+        case 7: return "Dark";
+        default: return nullptr;
+    }
+}
+
 void RenderBuffBar() {
     if (!g_show_buffs.load(std::memory_order_relaxed)) return;
 
@@ -1448,6 +1478,11 @@ void RenderBuffBar() {
         sync_t = g_buffs_sync_time;
     }
     if (buffs.empty()) return;
+
+    // Show debuffs first so dangerous ailments are never buried behind long buffs.
+    std::stable_partition(buffs.begin(), buffs.end(), [](const BuffEntry& b) {
+        return b.is_debuff;
+    });
 
     const ImGuiIO& io = ImGui::GetIO();
     const double now = ImGui::GetTime();
@@ -1487,20 +1522,46 @@ void RenderBuffBar() {
         const ImVec2 p0(cx, cy);
         const ImVec2 p1(cx + pw, cy + pill_h);
 
-        const ImU32 bg = b.is_debuff ? IM_COL32(62, 18, 20, 222) : IM_COL32(14, 22, 34, 218);
-        const ImU32 border = b.is_debuff ? IM_COL32(255, 86, 82, 235) : IM_COL32(82, 152, 225, 220);
-        const ImU32 fill = b.is_debuff ? IM_COL32(255, 86, 82, 230) : IM_COL32(86, 190, 255, 230);
-        const ImU32 txt_col = b.is_debuff ? IM_COL32(255, 210, 208, 255) :
-                              (rem >= 0.0f && rem < 10.0f) ? IM_COL32(255, 220, 110, 255) :
-                                                             IM_COL32(240, 246, 255, 255);
+        const ImU32 border = ElementBorderColor(b.element);
+        ImU32 bg;
+        ImU32 txt_col;
+        ImU32 fill = border;
+        bool is_white_bg = false;
+
+        if (b.is_debuff) {
+            bg = IM_COL32(8, 8, 10, 242);
+            txt_col = IM_COL32(255, 255, 255, 255);
+        } else if (rem >= 0.0f && rem < 30.0f) {
+            bg = IM_COL32(168, 28, 30, 232);    // < 30s: Red
+            txt_col = IM_COL32(255, 255, 255, 255);
+        } else if (rem >= 0.0f && rem < 90.0f) {
+            bg = IM_COL32(196, 160, 22, 235);   // < 1m30s: Yellow
+            txt_col = IM_COL32(255, 255, 255, 255);
+        } else if (rem >= 0.0f && rem < 180.0f) {
+            bg = IM_COL32(28, 136, 62, 232);    // < 3m: Green
+            txt_col = IM_COL32(255, 255, 255, 255);
+        } else if (rem >= 0.0f && rem < 300.0f) {
+            bg = IM_COL32(34, 96, 188, 232);    // < 5m: Blue
+            txt_col = IM_COL32(255, 255, 255, 255);
+        } else {
+            bg = IM_COL32(238, 242, 248, 238);  // >= 5m or permanent: White
+            txt_col = IM_COL32(16, 20, 28, 255);
+            is_white_bg = true;
+            if (b.element == 6 || b.element < 0) fill = IM_COL32(95, 110, 135, 220);
+        }
 
         dl->AddRectFilled(p0, p1, bg, 4.0f);
-        dl->AddRect(p0, p1, border, 4.0f, 0, 1.0f);
-        AddTextOutlined(dl, ImVec2(p0.x + 7.0f, p0.y + 3.0f), txt_col, label);
+        dl->AddRect(p0, p1, border, 4.0f, 0, 2.2f);
+        if (is_white_bg) {
+            dl->AddText(ImVec2(p0.x + 7.0f, p0.y + 3.0f), txt_col, label);
+        } else {
+            AddTextOutlined(dl, ImVec2(p0.x + 7.0f, p0.y + 3.0f), txt_col, label);
+        }
 
         if (rem >= 0.0f && b.duration > 0.5f) {
             const float frac = std::max(0.0f, std::min(1.0f, rem / b.duration));
-            dl->AddRectFilled(ImVec2(p0.x + 3.0f, p1.y - 4.0f), ImVec2(p1.x - 3.0f, p1.y - 2.0f), IM_COL32(10, 14, 22, 220), 1.0f);
+            const ImU32 track = is_white_bg ? IM_COL32(170, 180, 195, 200) : IM_COL32(10, 14, 22, 220);
+            dl->AddRectFilled(ImVec2(p0.x + 3.0f, p1.y - 4.0f), ImVec2(p1.x - 3.0f, p1.y - 2.0f), track, 1.0f);
             if (frac > 0.0f) {
                 dl->AddRectFilled(ImVec2(p0.x + 3.0f, p1.y - 4.0f),
                                   ImVec2(p0.x + 3.0f + (pw - 6.0f) * frac, p1.y - 2.0f), fill, 1.0f);
@@ -1508,7 +1569,10 @@ void RenderBuffBar() {
         }
 
         if (mouse_x >= p0.x && mouse_x <= p1.x && mouse_y >= p0.y && mouse_y <= p1.y) {
-            if (tbuf[0]) ImGui::SetTooltip("%s (%s remaining)", b.name.c_str(), tbuf);
+            const char* en = ElementName(b.element);
+            if (tbuf[0] && en) ImGui::SetTooltip("%s (%s remaining) [%s]", b.name.c_str(), tbuf, en);
+            else if (tbuf[0]) ImGui::SetTooltip("%s (%s remaining)", b.name.c_str(), tbuf);
+            else if (en) ImGui::SetTooltip("%s [%s]", b.name.c_str(), en);
             else ImGui::SetTooltip("%s", b.name.c_str());
         }
 
@@ -2283,10 +2347,15 @@ void RenderActionBar() {
                                    ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing;
 
     std::array<BarSlot, kNumSlots> slots;
+    int book_idx = 0;
+    std::string book_name;
     {
         std::lock_guard<std::mutex> lock(g_data_mutex);
         slots = g_book[g_active_set].palettes[g_active_palette];
+        book_idx = g_books_meta.active_book;
+        if (book_idx >= 0 && book_idx < kNumBooks) book_name = g_books_meta.names[book_idx];
     }
+    if (book_name.empty()) book_name = "Book " + std::to_string(book_idx + 1);
 
     const int pal = g_active_palette;
     const int sel = g_selected_slot[pal];
@@ -2295,6 +2364,8 @@ void RenderActionBar() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 7.0f));
     if (ImGui::Begin("##QuetzTopMacroBar", nullptr, flags)) {
         ImGui::TextColored(accent, pal == 0 ? "[CTRL / LT]" : "[ALT / RT]");
+        ImGui::SameLine();
+        ImGui::TextColored(ImVec4(0.75f, 0.88f, 1.0f, 1.0f), "[Book %d: %s]", book_idx + 1, book_name.c_str());
         ImGui::SameLine();
         ImGui::Text("Set %d/%d", g_active_set + 1, kNumSets);
         ImGui::SameLine();
@@ -2658,6 +2729,26 @@ void SetPlayerState(const PlayerState& state) {
 void SetMacroBook(const std::array<MacroSet, kNumSets>& book) {
     std::lock_guard<std::mutex> lock(g_data_mutex);
     g_book = book;
+    ++g_book_version;
+}
+
+void SetMacroBooksMeta(const MacroBooksMeta& meta) {
+    std::lock_guard<std::mutex> lock(g_data_mutex);
+    g_books_meta = meta;
+    if (g_books_meta.active_book < 0 || g_books_meta.active_book >= kNumBooks) {
+        g_books_meta.active_book = 0;
+    }
+    ++g_book_version;
+}
+
+MacroBooksMeta GetMacroBooksMetaCopy() {
+    std::lock_guard<std::mutex> lock(g_data_mutex);
+    return g_books_meta;
+}
+
+uint32_t GetMacroBookVersion() {
+    std::lock_guard<std::mutex> lock(g_data_mutex);
+    return g_book_version;
 }
 
 void SetActionCatalog(const std::vector<ActionEntry>& catalog) {

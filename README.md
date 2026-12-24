@@ -29,7 +29,7 @@ A self-contained, controller-first UI replacement addon for **FINAL FANTASY XI**
 | `F7` | Toggle Nearby Targets list |
 | `F6` | Toggle Party List |
 | `F5` / `-` / `Start` / `Y` | Open Main Menu |
-| `F4` | Toggle Minimap (on by default; circle/square, drag, scroll zoom) |
+| `F4` | Toggle Minimap (off by default; circle/square, drag, scroll zoom) |
 | `A` / `B` (default) | Confirm / Cancel (swappable in `F9`) |
 
 ## Quick Install

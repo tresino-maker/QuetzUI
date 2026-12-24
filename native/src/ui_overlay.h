@@ -9,9 +9,15 @@ struct ImFont;
 
 namespace ui_overlay {
 
+constexpr int kNumBooks = 20;    // Macro books 1..20
 constexpr int kNumSets = 10;     // Macro sets 1..10
 constexpr int kNumPalettes = 2;  // 0 = CTRL, 1 = ALT
 constexpr int kNumSlots = 10;    // Slots 1..9, 0
+
+struct MacroBooksMeta {
+    int active_book = 0; // 0..kNumBooks-1
+    std::array<std::string, kNumBooks> names;
+};
 
 struct PlayerState {
     std::string name;
@@ -110,6 +116,7 @@ struct BuffEntry {
     float remaining = -1.0f; // < 0 means permanent / unknown timer
     float duration = 0.0f;   // observed max for bar fill
     bool is_debuff = false;
+    int element = -1;        // 0=Fire, 1=Ice, 2=Wind, 3=Earth, 4=Lightning, 5=Water, 6=Light, 7=Dark, -1=None
 };
 
 struct RecastEntry {
@@ -258,6 +265,9 @@ bool IsAnyVisible();
 // Game state, macro book, learned actions & entity sync from Lua
 void SetPlayerState(const PlayerState& state);
 void SetMacroBook(const std::array<MacroSet, kNumSets>& book);
+void SetMacroBooksMeta(const MacroBooksMeta& meta);
+MacroBooksMeta GetMacroBooksMetaCopy();
+uint32_t GetMacroBookVersion();
 void SetActionCatalog(const std::vector<ActionEntry>& catalog);
 void SetLearnedActions(const LearnedActions& learned);
 void SetUsableItems(const std::vector<ActionEntry>& items);

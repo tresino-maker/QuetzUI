@@ -187,13 +187,19 @@ int g_macro_slot = 0;             // 0..9
 int g_loaded_set = -1;
 int g_loaded_pal = -1;
 int g_loaded_slot = -1;
+uint32_t g_loaded_book_ver = 0;
 char g_macro_label[32] = {};
 char g_macro_cmd[256] = {};
 bool g_macro_focus_editor = false;
+bool g_macro_focus_book = false;
 int g_macro_ed_cursor = 0;        // 0=Label, 1=Command, 2=Save, 3=Fire, 4=Clear
 int g_macro_request_kbd_focus = -1;
 bool g_macro_typing = false;
 bool g_macro_clear_active = false;
+char g_book_name_buf[32] = {};
+int g_loaded_book_idx = -1;
+bool g_book_rename_req = false;
+bool g_book_typing = false;
 
 // List panels state (Items / Magic / Abilities / Trusts)
 int g_abil_tab = 0;               // 0=Job Abilities, 1=Weapon Skills
@@ -405,10 +411,14 @@ void ActivateMenuItem(const ui_overlay::MainMenuItem& item) {
         } else if (p == Panel::Macros) {
             g_macro_set = ui_overlay::GetActiveSet();
             g_loaded_set = -1; // Force reload of editor buffers
+            g_loaded_book_idx = -1;
             g_macro_focus_editor = false;
+            g_macro_focus_book = false;
             g_macro_ed_cursor = 0;
             g_macro_request_kbd_focus = -1;
             g_macro_typing = false;
+            g_book_rename_req = false;
+            g_book_typing = false;
         } else if (p == Panel::Trusts) {
             g_trust_cursor = 0;
             g_trust_scroll = true;
@@ -474,7 +484,9 @@ std::string BuildGearSwapLuaSet() {
 }
 
 void SyncMacroEditorBuffers(const std::array<ui_overlay::MacroSet, ui_overlay::kNumSets>& book) {
-    if (g_loaded_set == g_macro_set && g_loaded_pal == g_macro_pal && g_loaded_slot == g_macro_slot) return;
+    const uint32_t ver = ui_overlay::GetMacroBookVersion();
+    if (g_loaded_book_ver == ver && g_loaded_set == g_macro_set && g_loaded_pal == g_macro_pal && g_loaded_slot == g_macro_slot) return;
+    g_loaded_book_ver = ver;
     g_loaded_set = g_macro_set;
     g_loaded_pal = g_macro_pal;
     g_loaded_slot = g_macro_slot;
@@ -1348,13 +1360,83 @@ void RenderMapPanel() {
 
 void RenderMacroPanel() {
     auto book = ui_overlay::GetMacroBookCopy();
+    auto bmeta = ui_overlay::GetMacroBooksMetaCopy();
+    const uint32_t bver = ui_overlay::GetMacroBookVersion();
+    if (g_loaded_book_idx != bmeta.active_book || (g_loaded_book_ver != bver && !g_book_typing)) {
+        g_loaded_book_idx = bmeta.active_book;
+        const std::string& nm = bmeta.names[bmeta.active_book];
+        std::snprintf(g_book_name_buf, sizeof(g_book_name_buf), "%s",
+                      nm.empty() ? ("Book " + std::to_string(bmeta.active_book + 1)).c_str() : nm.c_str());
+    }
     SyncMacroEditorBuffers(book);
 
-    ImGui::TextColored(ImVec4(0.55f, 0.82f, 1.0f, 1.0f), "MACRO BOOK MANAGER");
-    ImGui::SameLine(0.0f, 16.0f);
+    const ImVec4 kFocusBorder(0.42f, 0.88f, 1.0f, 1.0f);
+    const ImVec4 kIdleBorder(0.28f, 0.42f, 0.62f, 0.55f);
+
+    // Book Switcher & Rename Bar
+    ImGui::PushStyleColor(ImGuiCol_Border, g_macro_focus_book ? kFocusBorder : kIdleBorder);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, g_macro_focus_book ? 2.0f : 1.0f);
+    if (ImGui::BeginChild("##MacroBookBar", ImVec2(0.0f, 34.0f), true, ImGuiWindowFlags_NoScrollbar)) {
+        if (g_macro_clear_active) {
+            ImGui::ClearActiveID();
+            g_macro_clear_active = false;
+        }
+        if (ImGui::SmallButton("<##MBkPrev")) {
+            ui_overlay::PushCommand("quetz book prev");
+        }
+        ImGui::SameLine(0.0f, 6.0f);
+        ImGui::TextColored(ImVec4(1.0f, 0.86f, 0.42f, 1.0f), "%sBook %d/%d:",
+                           g_macro_focus_book ? "> " : "", bmeta.active_book + 1, ui_overlay::kNumBooks);
+        ImGui::SameLine(0.0f, 6.0f);
+        ImGui::SetNextItemWidth(156.0f);
+        if (g_book_rename_req) {
+            ImGui::SetWindowFocus();
+            ImGui::SetKeyboardFocusHere();
+            g_book_rename_req = false;
+        }
+        if (ImGui::InputText("##BookName", g_book_name_buf, sizeof(g_book_name_buf), ImGuiInputTextFlags_EnterReturnsTrue)) {
+            ui_overlay::PushCommand(std::string("quetz renamebook \"") + EscapeQuoted(g_book_name_buf) + "\"");
+        }
+        g_book_typing = ImGui::IsItemActive();
+        if (ImGui::IsItemClicked()) { g_macro_focus_book = true; g_macro_focus_editor = false; }
+        ImGui::SameLine(0.0f, 4.0f);
+        if (ImGui::SmallButton("Rename")) {
+            ui_overlay::PushCommand(std::string("quetz renamebook \"") + EscapeQuoted(g_book_name_buf) + "\"");
+        }
+        ImGui::SameLine(0.0f, 4.0f);
+        if (ImGui::SmallButton(">##MBkNext")) {
+            ui_overlay::PushCommand("quetz book next");
+        }
+        ImGui::SameLine(0.0f, 10.0f);
+        ImGui::SetNextItemWidth(190.0f);
+        const std::string& cur_bn = bmeta.names[bmeta.active_book];
+        char preview[64];
+        std::snprintf(preview, sizeof(preview), "Jump: %d - %s", bmeta.active_book + 1,
+                      cur_bn.empty() ? ("Book " + std::to_string(bmeta.active_book + 1)).c_str() : cur_bn.c_str());
+        if (ImGui::BeginCombo("##BookPick", preview)) {
+            for (int b = 0; b < ui_overlay::kNumBooks; ++b) {
+                const bool bsel = (b == bmeta.active_book);
+                const std::string& bn = bmeta.names[b];
+                char opt[64];
+                std::snprintf(opt, sizeof(opt), "%2d: %s", b + 1,
+                              bn.empty() ? ("Book " + std::to_string(b + 1)).c_str() : bn.c_str());
+                if (ImGui::Selectable(opt, bsel)) {
+                    ui_overlay::PushCommand("quetz book " + std::to_string(b + 1));
+                }
+                if (bsel) ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+
+    ImGui::TextColored(ImVec4(0.55f, 0.82f, 1.0f, 1.0f), "SET:");
+    ImGui::SameLine(0.0f, 8.0f);
     if (ImGui::SmallButton("<##MSetPrev")) { g_macro_set = WrapIndex(g_macro_set - 1, ui_overlay::kNumSets); g_loaded_set = -1; }
     ImGui::SameLine();
-    ImGui::Text("Set %d / %d", g_macro_set + 1, ui_overlay::kNumSets);
+    ImGui::Text("%d / %d", g_macro_set + 1, ui_overlay::kNumSets);
     ImGui::SameLine();
     if (ImGui::SmallButton(">##MSetNext")) { g_macro_set = WrapIndex(g_macro_set + 1, ui_overlay::kNumSets); g_loaded_set = -1; }
     ImGui::SameLine(0.0f, 16.0f);
@@ -1368,13 +1450,11 @@ void RenderMacroPanel() {
     }
     ImGui::Separator();
 
-    const ImVec4 kFocusBorder(0.42f, 0.88f, 1.0f, 1.0f);
-    const ImVec4 kIdleBorder(0.28f, 0.42f, 0.62f, 0.55f);
-
     // Left: 10 slots list
-    ImGui::PushStyleColor(ImGuiCol_Border, !g_macro_focus_editor ? kFocusBorder : kIdleBorder);
-    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, !g_macro_focus_editor ? 2.0f : 1.0f);
-    ImGui::BeginChild("##MacroSlotsPane", ImVec2(320.0f, 252.0f), true);
+    const bool slots_foc = (!g_macro_focus_editor && !g_macro_focus_book);
+    ImGui::PushStyleColor(ImGuiCol_Border, slots_foc ? kFocusBorder : kIdleBorder);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, slots_foc ? 2.0f : 1.0f);
+    ImGui::BeginChild("##MacroSlotsPane", ImVec2(320.0f, 224.0f), true);
     static const char* kKeys[10] = { "1","2","3","4","5","6","7","8","9","0" };
     for (int i = 0; i < ui_overlay::kNumSlots; ++i) {
         const auto& sl = book[g_macro_set].palettes[g_macro_pal][i];
@@ -1402,7 +1482,7 @@ void RenderMacroPanel() {
     // Right: Slot editor (Label / Command / Save / Fire / Clear)
     ImGui::PushStyleColor(ImGuiCol_Border, g_macro_focus_editor ? kFocusBorder : kIdleBorder);
     ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, g_macro_focus_editor ? 2.0f : 1.0f);
-    ImGui::BeginChild("##MacroEditorPane", ImVec2(0.0f, 252.0f), true);
+    ImGui::BeginChild("##MacroEditorPane", ImVec2(0.0f, 224.0f), true);
     if (g_macro_clear_active) {
         ImGui::ClearActiveID();
         g_macro_clear_active = false;
@@ -1512,10 +1592,12 @@ void RenderMacroPanel() {
     ImGui::PopStyleVar();
     ImGui::PopStyleColor();
 
-    if (g_macro_focus_editor) {
+    if (g_macro_focus_book) {
+        ImGui::TextDisabled("L/R or LB/RB: Switch Book | A: Rename Book | D/X/B: Back to Slots");
+    } else if (g_macro_focus_editor) {
         ImGui::TextDisabled("U/D: Select Field/Btn | A: Edit/Run | Y or B: Back to Slots");
     } else {
-        ImGui::TextDisabled("LB/RB: Set | U/D: Slot | L/R: CTRL/ALT | Y: Edit Fields | A: Fire | X: Clear | B: Back");
+        ImGui::TextDisabled("X: Switch Book | LB/RB: Set | U/D: Slot | L/R: CTRL/ALT | Y: Edit Fields | A: Fire | B: Back");
     }
 }
 
@@ -1825,6 +1907,9 @@ void Toggle() {
         g_macro_typing = false;
         g_macro_request_kbd_focus = -1;
         g_macro_clear_active = false;
+        g_macro_focus_book = false;
+        g_book_rename_req = false;
+        g_book_typing = false;
     } else if (g_active_panel == Panel::Equipment) {
         ui_overlay::PushCommand("quetz refreshequip");
     }
@@ -1840,10 +1925,14 @@ void OpenPanel(const char* panel_id) {
             else if (p == Panel::Macros) {
                 g_macro_set = ui_overlay::GetActiveSet();
                 g_loaded_set = -1;
+                g_loaded_book_idx = -1;
                 g_macro_focus_editor = false;
+                g_macro_focus_book = false;
                 g_macro_ed_cursor = 0;
                 g_macro_request_kbd_focus = -1;
                 g_macro_typing = false;
+                g_book_rename_req = false;
+                g_book_typing = false;
             }
             else if (p == Panel::Mounts) {
                 g_mount_cursor = 0;
@@ -1869,6 +1958,9 @@ void Close() {
     g_macro_typing = false;
     g_macro_request_kbd_focus = -1;
     g_macro_clear_active = false;
+    g_macro_focus_book = false;
+    g_book_rename_req = false;
+    g_book_typing = false;
 }
 
 bool IsOpen() {
@@ -1878,12 +1970,14 @@ bool IsOpen() {
 bool IsTextInputActive() {
     return g_open.load(std::memory_order_relaxed) &&
            g_active_panel == Panel::Macros &&
-           (g_macro_typing || g_macro_request_kbd_focus >= 0);
+           (g_macro_typing || g_macro_request_kbd_focus >= 0 || g_book_typing || g_book_rename_req);
 }
 
 void CancelTextInput() {
     g_macro_clear_active = true;
     g_macro_request_kbd_focus = -1;
+    g_book_rename_req = false;
+    g_book_typing = false;
 }
 
 void HandleGamepadInput(WORD pressed, WORD hold_dpad, WORD confirm_btn, WORD cancel_btn) {
@@ -2040,8 +2134,16 @@ void HandleGamepadInput(WORD pressed, WORD hold_dpad, WORD confirm_btn, WORD can
     }
 
     if (g_active_panel == Panel::Macros) {
-        if (g_macro_typing) {
+        if (g_macro_typing || g_book_typing) {
             if (pressed & cancel_btn) g_macro_clear_active = true;
+            return;
+        }
+        if (g_macro_focus_book) {
+            if (lt || (pressed & kBtnLeftShoulder))  { ui_overlay::PushCommand("quetz book prev"); return; }
+            if (rt || (pressed & kBtnRightShoulder)) { ui_overlay::PushCommand("quetz book next"); return; }
+            if (pressed & confirm_btn) { g_book_rename_req = true; return; }
+            if (dn || (pressed & kBtnX) || (pressed & cancel_btn)) { g_macro_focus_book = false; return; }
+            if (pressed & kBtnY) { g_macro_focus_book = false; g_macro_focus_editor = true; return; }
             return;
         }
         if (pressed & kBtnY) {
@@ -2094,12 +2196,8 @@ void HandleGamepadInput(WORD pressed, WORD hold_dpad, WORD confirm_btn, WORD can
         if (lt || rt) { g_macro_pal = 1 - g_macro_pal; g_loaded_pal = -1; }
         if (pressed & confirm_btn) { ui_overlay::SetActiveSet(g_macro_set); ui_overlay::FireMacroSlot(g_macro_pal, g_macro_slot); }
         if (pressed & kBtnX) {
-            char cmd[64];
-            std::snprintf(cmd, sizeof(cmd), "quetz clear %d %s %d",
-                          g_macro_set + 1, g_macro_pal == 0 ? "ctrl" : "alt", g_macro_slot + 1);
-            ui_overlay::PushCommand(cmd);
-            g_macro_label[0] = '\0';
-            g_macro_cmd[0] = '\0';
+            g_macro_focus_book = true;
+            return;
         }
         if (pressed & cancel_btn) g_active_panel = Panel::None;
         return;

@@ -16,13 +16,15 @@ local addon_path = windower.addon_path:gsub('\\', '/')
 package.cpath = package.cpath .. ';' .. addon_path .. '/libs/?.dll'
 local quetz = require('_QuetzUI')
 
+local NUM_BOOKS = 20
 local NUM_SETS = 10
 local NUM_SLOTS = 10
 local bars_file = addon_path .. '/data/bars.lua'
 local menu_file = addon_path .. '/data/main_menu.lua'
 local saved_sets_file = addon_path .. '/data/saved_sets.lua'
 
-local book = { active_set = 1, sets = {} }
+local macro_library = { active_book = 1, books = {} }
+local book = { name = 'Book 1', active_set = 1, sets = {} }
 local main_menu_items = {}
 local native_ready = false
 local last_player_sync = 0
@@ -108,17 +110,90 @@ local buff_max_dur = {}
 local recast_peaks = {}
 
 local DEBUFF_IDS = {
+    [1]=true,
     [2]=true,[3]=true,[4]=true,[5]=true,[6]=true,[7]=true,[8]=true,[9]=true,
     [10]=true,[11]=true,[12]=true,[13]=true,[14]=true,[15]=true,[16]=true,
-    [17]=true,[18]=true,[19]=true,[20]=true,[21]=true,[22]=true,[28]=true,
-    [29]=true,[30]=true,[31]=true,[128]=true,[129]=true,[130]=true,[131]=true,
-    [132]=true,[133]=true,[134]=true,[135]=true,[136]=true,[137]=true,[138]=true,
-    [139]=true,[140]=true,[141]=true,[142]=true,[143]=true,[144]=true,[145]=true,
-    [146]=true,[147]=true,[148]=true,[149]=true,[156]=true,[167]=true,[168]=true,
-    [174]=true,[175]=true,[186]=true,[189]=true,[192]=true,[193]=true,[194]=true,
-    [223]=true,[404]=true,[540]=true,[557]=true,[558]=true,[559]=true,[560]=true,
-    [561]=true,[562]=true,[563]=true,[564]=true,[565]=true,[566]=true,[567]=true,
+    [17]=true,[18]=true,[19]=true,[20]=true,[21]=true,[22]=true,[23]=true,
+    [28]=true,[29]=true,[30]=true,[31]=true,
+    [128]=true,[129]=true,[130]=true,[131]=true,[132]=true,[133]=true,
+    [134]=true,[135]=true,[136]=true,[137]=true,[138]=true,[139]=true,
+    [140]=true,[141]=true,[142]=true,[143]=true,[144]=true,[145]=true,
+    [146]=true,[147]=true,[148]=true,[149]=true,
+    [156]=true,[157]=true,[167]=true,[168]=true,[174]=true,[175]=true,
+    [177]=true,[186]=true,[189]=true,[192]=true,[193]=true,[194]=true,
+    [217]=true,[223]=true,
+    [259]=true,[260]=true,[261]=true,[262]=true,[263]=true,[264]=true,
+    [291]=true,[298]=true,[299]=true,[309]=true,
+    [378]=true,[379]=true,[380]=true,
+    [386]=true,[387]=true,[388]=true,[389]=true,[390]=true,
+    [391]=true,[392]=true,[393]=true,[394]=true,[395]=true,
+    [396]=true,[397]=true,[398]=true,[399]=true,[400]=true,
+    [404]=true,
+    [448]=true,[449]=true,[450]=true,[451]=true,[452]=true,
+    [473]=true,[540]=true,
+    [557]=true,[558]=true,[559]=true,[560]=true,[561]=true,[562]=true,
+    [563]=true,[564]=true,[565]=true,[566]=true,[567]=true,
+    [572]=true,[576]=true,[597]=true,[630]=true,[631]=true,
 }
+
+-- Canonical FFXI elemental affinity per buff/debuff ID (0=Fire, 1=Ice, 2=Wind, 3=Earth, 4=Lightning, 5=Water, 6=Light, 7=Dark).
+local BUFF_ELEMENT = {}
+do
+    local spell_elem_by_name = {}
+    if res.spells then
+        for _, sp in pairs(res.spells) do
+            if sp.en and type(sp.element) == 'number' and sp.element >= 0 and sp.element <= 7 then
+                local base = sp.en:lower():gsub('%s+[ivx]+$', ''):gsub('^%s+', ''):gsub('%s+$', '')
+                if base ~= '' and spell_elem_by_name[base] == nil then
+                    spell_elem_by_name[base] = sp.element
+                end
+            end
+        end
+    end
+    if res.buffs then
+        for id, b in pairs(res.buffs) do
+            if b.en then
+                local k = b.en:lower():gsub('%s+[ivx]+$', ''):gsub('^%s+', ''):gsub('%s+$', '')
+                if spell_elem_by_name[k] ~= nil then
+                    BUFF_ELEMENT[id] = spell_elem_by_name[k]
+                end
+            end
+        end
+    end
+    local OVERRIDES = {
+        -- Fire (0)
+        [8]=0,[16]=0,[21]=0,[31]=0,[34]=0,[80]=0,[91]=0,[94]=0,[100]=0,[119]=0,[128]=0,[136]=0,[147]=0,
+        [178]=0,[198]=0,[220]=0,[223]=0,[277]=0,[286]=0,[300]=0,[423]=0,[473]=0,[523]=0,[542]=0,[549]=0,[557]=0,[589]=0,
+        -- Ice (1)
+        [4]=1,[11]=1,[35]=1,[84]=1,[95]=1,[101]=1,[108]=1,[123]=1,[129]=1,[140]=1,[148]=1,[179]=1,[190]=1,
+        [278]=1,[301]=1,[404]=1,[424]=1,[524]=1,[546]=1,[551]=1,[556]=1,[562]=1,[564]=1,[566]=1,[590]=1,
+        -- Wind (2)
+        [6]=2,[12]=2,[29]=2,[33]=2,[36]=2,[66]=2,[71]=2,[83]=2,[92]=2,[96]=2,[102]=2,[110]=2,[122]=2,
+        [130]=2,[139]=2,[149]=2,[180]=2,[199]=2,[200]=2,[201]=2,[214]=2,[262]=2,[265]=2,[279]=2,[302]=2,
+        [425]=2,[444]=2,[445]=2,[446]=2,[525]=2,[545]=2,[554]=2,[558]=2,[567]=2,[580]=2,[581]=2,[591]=2,[605]=2,[625]=2,
+        -- Earth (3)
+        [7]=3,[13]=3,[18]=3,[28]=3,[37]=3,[40]=3,[41]=3,[82]=3,[93]=3,[97]=3,[103]=3,[111]=3,[116]=3,[121]=3,
+        [131]=3,[138]=3,[146]=3,[174]=3,[181]=3,[194]=3,[197]=3,[219]=3,[280]=3,[303]=3,[426]=3,[458]=3,[471]=3,
+        [526]=3,[544]=3,[550]=3,[561]=3,[563]=3,[565]=3,[592]=3,[606]=3,
+        -- Lightning (4)
+        [10]=4,[38]=4,[81]=4,[90]=4,[98]=4,[104]=4,[120]=4,[132]=4,[137]=4,[167]=4,[182]=4,[281]=4,[304]=4,
+        [427]=4,[527]=4,[543]=4,[553]=4,[555]=4,[560]=4,[593]=4,
+        -- Water (5)
+        [3]=5,[39]=5,[85]=5,[99]=5,[105]=5,[107]=5,[124]=5,[133]=5,[141]=5,[168]=5,[175]=5,[183]=5,[191]=5,
+        [282]=5,[305]=5,[428]=5,[528]=5,[540]=5,[547]=5,[552]=5,[559]=5,[573]=5,[594]=5,[597]=5,[630]=5,
+        -- Light (6)
+        [14]=6,[17]=6,[42]=6,[43]=6,[86]=6,[88]=6,[89]=6,[113]=6,[134]=6,[142]=6,[156]=6,[184]=6,[192]=6,[193]=6,
+        [195]=6,[196]=6,[218]=6,[222]=6,[228]=6,[233]=6,[234]=6,[274]=6,[275]=6,[306]=6,[358]=6,[401]=6,[422]=6,
+        [453]=6,[459]=6,[477]=6,[529]=6,[539]=6,[541]=6,[568]=6,[577]=6,[595]=6,[604]=6,[607]=6,
+        -- Dark (7)
+        [1]=7,[2]=7,[5]=7,[9]=7,[15]=7,[19]=7,[20]=7,[23]=7,[30]=7,[106]=7,[109]=7,[135]=7,[144]=7,[145]=7,
+        [173]=7,[177]=7,[185]=7,[221]=7,[259]=7,[260]=7,[261]=7,[263]=7,[288]=7,[307]=7,[359]=7,[402]=7,
+        [429]=7,[430]=7,[530]=7,[596]=7,[631]=7,
+    }
+    for id, el in pairs(OVERRIDES) do
+        BUFF_ELEMENT[id] = el
+    end
+end
 
 local function u16_le(s, pos)
     if not s then return 0 end
@@ -204,8 +279,11 @@ local function lua_escape(str)
     return (tostring(str or ''):gsub('\\', '\\\\'):gsub('"', '\\"'):gsub('\n', '\\n'):gsub('\r', ''))
 end
 
-local function ensure_book_shape(b)
+local function ensure_book_shape(b, idx)
     if type(b) ~= 'table' then b = {} end
+    if type(b.name) ~= 'string' or b.name == '' then
+        b.name = 'Book ' .. tostring(idx or 1)
+    end
     if type(b.active_set) ~= 'number' or b.active_set < 1 or b.active_set > NUM_SETS then
         b.active_set = 1
     end
@@ -218,18 +296,74 @@ local function ensure_book_shape(b)
     return b
 end
 
+local function ensure_library_shape(data)
+    local lib = { active_book = 1, books = {} }
+    if type(data) == 'table' then
+        if type(data.books) == 'table' then
+            if type(data.active_book) == 'number' and data.active_book >= 1 and data.active_book <= NUM_BOOKS then
+                lib.active_book = math.floor(data.active_book)
+            end
+            for b = 1, NUM_BOOKS do
+                lib.books[b] = ensure_book_shape(data.books[b], b)
+            end
+            return lib
+        elseif type(data.sets) == 'table' then
+            -- Seamless migration from legacy single-book data/bars.lua
+            lib.books[1] = ensure_book_shape({ name = 'Book 1', active_set = data.active_set, sets = data.sets }, 1)
+        end
+    end
+    for b = 1, NUM_BOOKS do
+        if not lib.books[b] then
+            lib.books[b] = ensure_book_shape({}, b)
+        end
+    end
+    return lib
+end
+
+local function sync_macro_book_to_native()
+    if not native_ready then return end
+    local names = {}
+    for b = 1, NUM_BOOKS do
+        names[b] = (macro_library.books[b] and macro_library.books[b].name) or ('Book ' .. b)
+    end
+    quetz.set_macro_book(book)
+    quetz.set_active_set(book.active_set)
+    quetz.call('set_macro_books_meta', {
+        active_book = macro_library.active_book,
+        names = names,
+    })
+end
+
 local function load_bars()
     local chunk = loadfile(bars_file)
     if chunk then
         local ok, data = pcall(chunk)
-        book = (ok and type(data) == 'table') and ensure_book_shape(data) or ensure_book_shape({})
+        macro_library = ensure_library_shape((ok and type(data) == 'table') and data or {})
     else
-        book = ensure_book_shape({})
+        macro_library = ensure_library_shape({})
     end
-    if native_ready then
-        quetz.set_macro_book(book)
-        quetz.set_active_set(book.active_set)
+    book = macro_library.books[macro_library.active_book]
+    sync_macro_book_to_native()
+end
+
+local function book_has_any_slot(bdata)
+    if not bdata or type(bdata.sets) ~= 'table' then return false end
+    for s = 1, NUM_SETS do
+        local sd = bdata.sets[s]
+        if sd then
+            for _, pal in ipairs({ 'ctrl', 'alt' }) do
+                local pd = sd[pal]
+                if pd then
+                    for k = 1, NUM_SLOTS do
+                        if pd[k] and pd[k].command and pd[k].command ~= '' then
+                            return true
+                        end
+                    end
+                end
+            end
+        end
     end
+    return false
 end
 
 local function save_bars()
@@ -241,43 +375,56 @@ local function save_bars()
     if native_ready then
         book.active_set = quetz.get_active_set() or book.active_set
     end
-    f:write('-- QuetzUI 10-set macro book (auto-saved by //quetz assign / add / clear)\n')
+    macro_library.books[macro_library.active_book] = book
+    f:write('-- QuetzUI 20-book macro library (auto-saved by //quetz assign / add / setslot / clear / book / renamebook)\n')
     f:write('return {\n')
-    f:write('    active_set = ' .. tostring(book.active_set) .. ',\n')
-    f:write('    sets = {\n')
-    for s = 1, NUM_SETS do
-        local sd = book.sets[s]
-        local has_any = false
-        for _, pal in ipairs({ 'ctrl', 'alt' }) do
-            for k = 1, NUM_SLOTS do
-                if sd[pal][k] and sd[pal][k].command and sd[pal][k].command ~= '' then
-                    has_any = true; break
-                end
-            end
-            if has_any then break end
-        end
-        if has_any then
-            f:write(('        [%d] = {\n'):format(s))
-            for _, pal in ipairs({ 'ctrl', 'alt' }) do
-                local pal_has = false
-                for k = 1, NUM_SLOTS do
-                    if sd[pal][k] and sd[pal][k].command and sd[pal][k].command ~= '' then
-                        pal_has = true; break
-                    end
-                end
-                if pal_has then
-                    f:write(('            %s = {\n'):format(pal))
+    f:write('    active_book = ' .. tostring(macro_library.active_book) .. ',\n')
+    f:write('    books = {\n')
+    for b = 1, NUM_BOOKS do
+        local bd = macro_library.books[b]
+        local def_name = 'Book ' .. tostring(b)
+        if bd and (b == macro_library.active_book or bd.name ~= def_name or book_has_any_slot(bd)) then
+            f:write(('        [%d] = {\n'):format(b))
+            f:write(('            name = "%s",\n'):format(lua_escape(bd.name)))
+            f:write(('            active_set = %d,\n'):format(bd.active_set or 1))
+            f:write('            sets = {\n')
+            for s = 1, NUM_SETS do
+                local sd = bd.sets[s]
+                local has_any = false
+                for _, pal in ipairs({ 'ctrl', 'alt' }) do
                     for k = 1, NUM_SLOTS do
-                        local sl = sd[pal][k]
-                        if sl and sl.command and sl.command ~= '' then
-                            f:write(('                [%d] = { label = "%s", command = "%s", tooltip = "%s", kind = "%s", target = "%s", recast = "" },\n'):format(
-                                k, lua_escape(sl.label), lua_escape(sl.command),
-                                lua_escape(sl.tooltip), lua_escape(sl.kind), lua_escape(sl.target)))
+                        if sd[pal][k] and sd[pal][k].command and sd[pal][k].command ~= '' then
+                            has_any = true; break
                         end
                     end
-                    f:write('            },\n')
+                    if has_any then break end
+                end
+                if has_any then
+                    f:write(('                [%d] = {\n'):format(s))
+                    for _, pal in ipairs({ 'ctrl', 'alt' }) do
+                        local pal_has = false
+                        for k = 1, NUM_SLOTS do
+                            if sd[pal][k] and sd[pal][k].command and sd[pal][k].command ~= '' then
+                                pal_has = true; break
+                            end
+                        end
+                        if pal_has then
+                            f:write(('                    %s = {\n'):format(pal))
+                            for k = 1, NUM_SLOTS do
+                                local sl = sd[pal][k]
+                                if sl and sl.command and sl.command ~= '' then
+                                    f:write(('                        [%d] = { label = "%s", command = "%s", tooltip = "%s", kind = "%s", target = "%s", recast = "" },\n'):format(
+                                        k, lua_escape(sl.label), lua_escape(sl.command),
+                                        lua_escape(sl.tooltip), lua_escape(sl.kind), lua_escape(sl.target)))
+                                end
+                            end
+                            f:write('                    },\n')
+                        end
+                    end
+                    f:write('                },\n')
                 end
             end
+            f:write('            },\n')
             f:write('        },\n')
         end
     end
@@ -285,6 +432,52 @@ local function save_bars()
     f:write('}\n')
     f:close()
     return true
+end
+
+local function switch_macro_book(arg)
+    if native_ready then
+        book.active_set = quetz.get_active_set() or book.active_set
+    end
+    local target = nil
+    local a = arg and tostring(arg):gsub('^%s+', ''):gsub('%s+$', '') or ''
+    local al = a:lower()
+    if al == 'next' or al == '+' then
+        target = (macro_library.active_book % NUM_BOOKS) + 1
+    elseif al == 'prev' or al == '-' then
+        target = ((macro_library.active_book - 2) % NUM_BOOKS) + 1
+    else
+        local num = tonumber(a)
+        if num and num >= 1 and num <= NUM_BOOKS then
+            target = math.floor(num)
+        elseif al ~= '' then
+            for b = 1, NUM_BOOKS do
+                if macro_library.books[b].name:lower() == al then
+                    target = b; break
+                end
+            end
+        end
+    end
+    if not target then
+        say('Usage: //quetz book <1-' .. NUM_BOOKS .. '|next|prev|<name>>')
+        return
+    end
+    macro_library.active_book = target
+    book = macro_library.books[target]
+    save_bars()
+    sync_macro_book_to_native()
+    say(('Macro Book %d: %s (Set %d)'):format(target, book.name, book.active_set))
+end
+
+local function rename_active_book(raw_name)
+    local nm = tostring(raw_name or ''):gsub('^"(.*)"$', '%1'):gsub('^%s+', ''):gsub('%s+$', '')
+    if nm == '' then
+        nm = 'Book ' .. tostring(macro_library.active_book)
+    end
+    book.name = nm:sub(1, 28)
+    macro_library.books[macro_library.active_book] = book
+    save_bars()
+    sync_macro_book_to_native()
+    say(('Renamed Book %d -> "%s"'):format(macro_library.active_book, book.name))
 end
 
 local function sync_party_state()
@@ -744,43 +937,58 @@ end
 local function sync_buffs()
     local now_epoch = os.time()
     local out = {}
+
+    -- Build per-buff-id expiration queues from 0x063 v9 packet timers
+    local timer_queues = {}
     if buff_timers then
         for i = 1, #buff_timers do
             local bt = buff_timers[i]
-            local bres = res.buffs[bt.id]
-            local name = (bres and bres.en) or ('Buff ' .. tostring(bt.id))
-            local rem = bt.expires - now_epoch
-            if rem < -2 or rem > 86400 then
-                rem = -1
-            elseif rem < 0 then
-                rem = 0
-            end
-            local dur = (rem >= 0) and (buff_max_dur[bt.id] or rem) or 0
-            out[#out + 1] = {
-                id        = bt.id,
-                name      = name,
-                remaining = rem,
-                duration  = dur,
-                is_debuff = DEBUFF_IDS[bt.id] == true,
-            }
-        end
-    else
-        local player = windower.ffxi.get_player()
-        if player and type(player.buffs) == 'table' then
-            for _, bid in ipairs(player.buffs) do
-                if bid and bid > 0 then
-                    local bres = res.buffs[bid]
-                    out[#out + 1] = {
-                        id        = bid,
-                        name      = (bres and bres.en) or ('Buff ' .. tostring(bid)),
-                        remaining = -1,
-                        duration  = 0,
-                        is_debuff = DEBUFF_IDS[bid] == true,
-                    }
-                end
-            end
+            local q = timer_queues[bt.id]
+            if not q then q = {}; timer_queues[bt.id] = q end
+            q[#q + 1] = bt.expires
         end
     end
+
+    local function push_buff(bid, expires)
+        local bres = res.buffs[bid]
+        local name = (bres and bres.en) or ('Buff ' .. tostring(bid))
+        local rem = -1
+        if expires then
+            local r = expires - now_epoch
+            if r >= -2 and r <= 86400 then
+                rem = (r < 0) and 0 or r
+            end
+        end
+        local dur = (rem >= 0) and (buff_max_dur[bid] or rem) or 0
+        out[#out + 1] = {
+            id        = bid,
+            name      = name,
+            remaining = rem,
+            duration  = dur,
+            is_debuff = DEBUFF_IDS[bid] == true,
+            element   = BUFF_ELEMENT[bid] or -1,
+        }
+    end
+
+    -- Authoritative merge: player.buffs catches ALL active buffs & debuffs immediately
+    local player = windower.ffxi.get_player()
+    if player and type(player.buffs) == 'table' then
+        for _, bid in ipairs(player.buffs) do
+            if bid and bid > 0 and bid ~= 255 then
+                local q = timer_queues[bid]
+                local exp = nil
+                if q and #q > 0 then
+                    exp = table.remove(q, 1)
+                end
+                push_buff(bid, exp)
+            end
+        end
+    elseif buff_timers then
+        for i = 1, #buff_timers do
+            push_buff(buff_timers[i].id, buff_timers[i].expires)
+        end
+    end
+
     quetz.call('set_buffs', out)
 end
 
@@ -1632,6 +1840,14 @@ windower.register_event('zone change', function()
     end
 end)
 
+windower.register_event('gain buff', function()
+    if native_ready then sync_buffs() end
+end)
+
+windower.register_event('lose buff', function()
+    if native_ready then sync_buffs() end
+end)
+
 windower.register_event('incoming text', function(original)
     if not native_ready or not original then return end
     local job, stance, tier = original:match('(%u%u%u):%s*([A-Z]+)%s*|%s*([A-Z]+)')
@@ -2192,15 +2408,21 @@ windower.register_event('addon command', function(cmd, ...)
 
     elseif cmd == 'reloadbars' then
         load_bars()
-        say('Reloaded macro book (Set ' .. book.active_set .. ')')
+        say(('Reloaded Macro Book %d: %s (Set %d)'):format(macro_library.active_book, book.name, book.active_set))
+
+    elseif cmd == 'book' then
+        switch_macro_book(table.concat(args, ' '))
+
+    elseif cmd == 'renamebook' then
+        rename_active_book(table.concat(args, ' '))
 
     elseif cmd == 'status' then
         local menu = quetz.get_active_menu() or '(none)'
         local mode = quetz.is_quetz_mode() and 'ON' or 'OFF'
         local set_num, pal, slot_num = quetz.get_selected_slot()
-        say(('QuetzMode: %s | Native menu: %s | Set %d %s slot %d'):format(mode, menu, set_num, pal:upper(), slot_num))
+        say(('QuetzMode: %s | Native menu: %s | Book %d (%s) Set %d %s slot %d'):format(mode, menu, macro_library.active_book, book.name, set_num, pal:upper(), slot_num))
 
     else
-        say('Commands: //quetz [menu|equip|macros|hotreload|mode|bar|targets|party|filter|unlock|loghold|saveset|set|assign|add|setslot|clear|refreshactions|reloadbars|status|toggle]')
+        say('Commands: //quetz [menu|equip|macros|book|renamebook|weaponlock|hotreload|mode|bar|targets|party|filter|unlock|loghold|saveset|set|assign|add|setslot|clear|refreshactions|reloadbars|status|toggle]')
     end
 end)
