@@ -648,6 +648,13 @@ void HandleActionMenuInput(WORD pressed, WORD hold_dpad, WORD confirm_btn, WORD 
     }
 }
 
+inline void PaintCurrentWindowBackdrop(ImU32 tint = IM_COL32(255, 255, 255, 236)) {
+    const ImVec2 wp = ImGui::GetWindowPos();
+    const ImVec2 ws = ImGui::GetWindowSize();
+    ui_assets::DrawPanelBackground(ImGui::GetWindowDrawList(), wp,
+                                   ImVec2(wp.x + ws.x, wp.y + ws.y), tint);
+}
+
 inline void DecorateCurrentWindow(ImU32 tint = IM_COL32(255, 245, 224, 248),
                                   float border = 20.0f, float outset = 4.0f) {
     const ImVec2 wp = ImGui::GetWindowPos();
@@ -821,6 +828,7 @@ void RenderTargetPlate() {
     }
 
     if (ImGui::Begin("##QuetzTargetPlate", nullptr, flags)) {
+        PaintCurrentWindowBackdrop();
         ImGui::TextColored(col, "[%s]", KindTag(e.kind));
         ImGui::SameLine();
         ImGui::TextUnformatted(e.name.c_str());
@@ -914,6 +922,7 @@ void RenderTargetActionMenu() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 2.0f);
 
     if (ImGui::Begin("##QuetzTargetActionMenu", nullptr, flags)) {
+        PaintCurrentWindowBackdrop();
         g_action_menu_top_y = ImGui::GetWindowPos().y;
         ImGui::TextColored(col, "[%s] %s", KindTag(tgt.kind), tgt.name.c_str());
         ImGui::SameLine();
@@ -1109,6 +1118,7 @@ void RenderTargetList() {
     uint32_t new_hovered = 0;
 
     if (ImGui::Begin("Nearby Targets [F7]##QuetzTargetList", &open)) {
+        PaintCurrentWindowBackdrop();
         const TargetFilter cur_filter = static_cast<TargetFilter>(g_target_filter);
         for (int f = 0; f < 4; ++f) {
             if (f > 0) ImGui::SameLine(0.0f, 3.0f);
@@ -1217,6 +1227,7 @@ void RenderPartyList() {
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.32f, 0.50f, 0.72f, 0.80f));
 
     if (ImGui::Begin("##QuetzPartyList", nullptr, flags)) {
+        PaintCurrentWindowBackdrop();
         ImFont* active_font = nullptr;
         if (!g_party_fonts.empty()) {
             const int fi = std::max(0, std::min(static_cast<int>(g_party_fonts.size()) - 1,
@@ -1439,6 +1450,7 @@ void RenderCastBar() {
     ImGui::PushStyleColor(ImGuiCol_Border, border_col);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8.0f, 6.0f));
     if (ImGui::Begin("##QuetzCastBar", nullptr, flags)) {
+        PaintCurrentWindowBackdrop();
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const ImVec2 wp = ImGui::GetWindowPos();
         const float pad_x = 8.0f;
@@ -1587,16 +1599,20 @@ void RenderBuffBar() {
         } else if (rem >= 0.0f && rem < 300.0f) {
             bg = IM_COL32(36, 108, 204, 234);   // < 5m: Azure Blue
         } else {
-            bg = IM_COL32(16, 26, 46, 240);     // >= 5m or permanent: Aht Urhgan Lapis-Navy
+            bg = IM_COL32(14, 34, 78, 242);     // >= 5m or permanent: Deep Royal Sapphire
         }
 
-        // Stylized pill: offset drop shadow, rounded base, top glass sheen, element crest, carved filigree frame.
+        // Stylized gemstone pill: drop shadow, jewel base, top sheen, crystal facets, crest, filigree frame.
         dl->AddRectFilled(ImVec2(p0.x + 2.0f, p0.y + 2.0f), ImVec2(p1.x + 2.0f, p1.y + 2.0f),
                           IM_COL32(0, 0, 0, 125), 5.0f);
         dl->AddRectFilled(p0, p1, bg, 5.0f);
         dl->AddRectFilled(ImVec2(p0.x + 3.0f, p0.y + 2.0f),
                           ImVec2(p1.x - 3.0f, p0.y + pill_h * 0.44f),
                           IM_COL32(255, 255, 255, sheen_alpha), 4.0f);
+        ui_assets::DrawGemSheen(dl,
+                                ImVec2(p0.x + 2.0f, p0.y + 2.0f),
+                                ImVec2(p1.x - 2.0f, p1.y - 2.0f),
+                                IM_COL32(255, 255, 255, b.is_debuff ? 85 : 108));
 
         if (elem_tex) {
             const float iy = p0.y + (pill_h - 8.0f - icon_sz) * 0.5f;
@@ -1696,6 +1712,7 @@ void RenderRecastBars() {
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.32f, 0.48f, 0.68f, 0.72f));
 
     if (ImGui::Begin("##QuetzRecasts", nullptr, flags)) {
+        PaintCurrentWindowBackdrop();
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const ImVec2 hpos = ImGui::GetCursorScreenPos();
         AddTextOutlined(dl, hpos, IM_COL32(238, 204, 122, 240), "RECASTS");
@@ -1781,6 +1798,7 @@ void RenderBattleLog() {
     ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.32f, 0.45f, 0.62f, 0.68f));
 
     if (ImGui::Begin("##QuetzBattleLog", nullptr, flags)) {
+        PaintCurrentWindowBackdrop();
         ImDrawList* dl = ImGui::GetWindowDrawList();
         const float bw = w - 16.0f;
 
@@ -2185,6 +2203,7 @@ void RenderDiagnosticsWindow() {
     ImGui::SetNextWindowPos(ImVec2(32.0f, 115.0f), ImGuiCond_FirstUseEver);
 
     if (ImGui::Begin("QuetzUI Control & Diagnostics##QuetzDiag", &open)) {
+        PaintCurrentWindowBackdrop();
         QuetzHookSnapshot hs{};
         QuetzDiagSnapshot fd{};
         QuetzCameraSnapshot cam{};
@@ -2404,6 +2423,7 @@ void RenderDiagnosticsWindow() {
             if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY()) ImGui::SetScrollHereY(1.0f);
             ImGui::EndChild();
         }
+        DecorateCurrentWindow(IM_COL32(255, 245, 224, 248), 20.0f, 4.0f);
     }
     ImGui::End();
 
@@ -2437,6 +2457,7 @@ void RenderActionBar() {
 
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 7.0f));
     if (ImGui::Begin("##QuetzTopMacroBar", nullptr, flags)) {
+        PaintCurrentWindowBackdrop();
         ImGui::TextColored(accent, pal == 0 ? "[CTRL / LT]" : "[ALT / RT]");
         ImGui::SameLine();
         ImGui::TextColored(ImVec4(0.75f, 0.88f, 1.0f, 1.0f), "[Book %d: %s]", book_idx + 1, book_name.c_str());
@@ -2469,6 +2490,12 @@ void RenderActionBar() {
             if (ImGui::Button(btn.c_str(), ImVec2(84.0f, 44.0f))) {
                 g_selected_slot[pal] = i;
                 if (!slot.command.empty()) PushCommand(slot.command);
+            }
+            if (!slot.command.empty() || is_sel) {
+                ui_assets::DrawGemSheen(ImGui::GetWindowDrawList(),
+                                        ImGui::GetItemRectMin(),
+                                        ImGui::GetItemRectMax(),
+                                        IM_COL32(255, 255, 255, is_sel ? 110 : 65));
             }
             if (is_sel) { ImGui::PopStyleColor(2); ImGui::PopStyleVar(); }
             else if (slot.command.empty()) { ImGui::PopStyleColor(); }
@@ -2506,6 +2533,7 @@ void RenderActionPicker() {
 
     ImGui::SetNextWindowSize(ImVec2(480.0f, 380.0f), ImGuiCond_FirstUseEver);
     if (ImGui::Begin("Assign Action to Macro Slot##QuetzPicker", &g_picker_open)) {
+        PaintCurrentWindowBackdrop();
         const int pal = g_active_palette;
         const int slot = g_selected_slot[pal];
         ImGui::TextColored(pal == 0 ? ImVec4(0.35f, 0.72f, 1.0f, 1.0f) : ImVec4(1.0f, 0.78f, 0.30f, 1.0f),
@@ -2544,6 +2572,7 @@ void RenderActionPicker() {
             ImGui::PopID();
         }
         ImGui::EndChild();
+        DecorateCurrentWindow(IM_COL32(255, 245, 224, 248), 20.0f, 4.0f);
     }
     ImGui::End();
 }

@@ -14,6 +14,8 @@ enum class AssetId : int {
     BarFill,
     Reticle,
     MinimapBezel,
+    PanelBgSapphire,
+    GemFacets,
     Count,
 };
 
@@ -46,5 +48,11 @@ void DrawRotatedQuad(ImDrawList* dl, AssetId id, ImVec2 center,
 
 void DrawMinimapBezel(ImDrawList* dl, ImVec2 center, float map_radius,
                       ImU32 tint = IM_COL32(255, 248, 232, 252));
+
+void DrawPanelBackground(ImDrawList* dl, ImVec2 p0, ImVec2 p1,
+                         ImU32 tint = IM_COL32(255, 255, 255, 236));
+
+void DrawGemSheen(ImDrawList* dl, ImVec2 p0, ImVec2 p1,
+                  ImU32 tint = IM_COL32(255, 255, 255, 95));
 
 } // namespace ui_assets

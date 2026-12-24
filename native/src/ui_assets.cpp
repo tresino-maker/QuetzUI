@@ -159,8 +159,10 @@ void Init(IDirect3DDevice8* device, const char* addon_dir) {
     LoadSlot(device, base + "pill_frame.png",    g_core[static_cast<size_t>(AssetId::PillFrame)]);
     LoadSlot(device, base + "bar_frame.png",     g_core[static_cast<size_t>(AssetId::BarFrame)]);
     LoadSlot(device, base + "bar_fill.png",      g_core[static_cast<size_t>(AssetId::BarFill)]);
-    LoadSlot(device, base + "reticle.png",       g_core[static_cast<size_t>(AssetId::Reticle)]);
-    LoadSlot(device, base + "minimap_bezel.png", g_core[static_cast<size_t>(AssetId::MinimapBezel)]);
+    LoadSlot(device, base + "reticle.png",           g_core[static_cast<size_t>(AssetId::Reticle)]);
+    LoadSlot(device, base + "minimap_bezel.png",     g_core[static_cast<size_t>(AssetId::MinimapBezel)]);
+    LoadSlot(device, base + "panel_bg_sapphire.png", g_core[static_cast<size_t>(AssetId::PanelBgSapphire)]);
+    LoadSlot(device, base + "gem_facets.png",        g_core[static_cast<size_t>(AssetId::GemFacets)]);
 
     for (int i = 0; i < kNumElements; ++i) {
         LoadSlot(device, base + "elem_" + std::to_string(i) + ".png", g_elements[i]);
@@ -377,6 +379,72 @@ void DrawMinimapBezel(ImDrawList* dl, ImVec2 center, float map_radius, ImU32 tin
     dl->AddImage(tid, ImVec2(x0, y0), ImVec2(x1, y1),
                  ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), tint);
     dl->PopClipRect();
+}
+
+namespace {
+
+void ComputeCoverUVs(float rect_w, float rect_h, ImVec2& uv0, ImVec2& uv1) {
+    if (rect_w <= 1.0f || rect_h <= 1.0f) {
+        uv0 = ImVec2(0.0f, 0.0f);
+        uv1 = ImVec2(1.0f, 1.0f);
+        return;
+    }
+    if (rect_w >= rect_h) {
+        const float span_v = std::max(0.28f, std::min(1.0f, rect_h / rect_w));
+        uv0 = ImVec2(0.0f, 0.5f - span_v * 0.5f);
+        uv1 = ImVec2(1.0f, 0.5f + span_v * 0.5f);
+    } else {
+        const float span_u = std::max(0.28f, std::min(1.0f, rect_w / rect_h));
+        uv0 = ImVec2(0.5f - span_u * 0.5f, 0.0f);
+        uv1 = ImVec2(0.5f + span_u * 0.5f, 1.0f);
+    }
+}
+
+} // namespace
+
+void DrawPanelBackground(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 tint) {
+    if (!dl) return;
+    ImTextureID tid = GetTexture(AssetId::PanelBgSapphire);
+    if (!tid) return;
+
+    const ImVec2 ip0(p0.x + 2.0f, p0.y + 2.0f);
+    const ImVec2 ip1(p1.x - 2.0f, p1.y - 2.0f);
+    const float rw = ip1.x - ip0.x;
+    const float rh = ip1.y - ip0.y;
+    if (rw <= 2.0f || rh <= 2.0f) return;
+
+    ImVec2 uv0, uv1;
+    ComputeCoverUVs(rw, rh, uv0, uv1);
+    dl->AddImage(tid, ip0, ip1, uv0, uv1, tint);
+
+    // Subtle crystalline top specular rim and inner recessed lapis bevel.
+    dl->AddLine(ImVec2(ip0.x + 6.0f, ip0.y + 1.5f),
+                ImVec2(ip1.x - 6.0f, ip0.y + 1.5f),
+                IM_COL32(145, 228, 255, 48), 1.0f);
+    dl->AddRect(ip0, ip1, IM_COL32(8, 14, 30, 120), 2.0f, 0, 1.0f);
+}
+
+void DrawGemSheen(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 tint) {
+    if (!dl) return;
+    ImTextureID tid = GetTexture(AssetId::GemFacets);
+    if (!tid) return;
+
+    const float rw = p1.x - p0.x;
+    const float rh = p1.y - p0.y;
+    if (rw <= 2.0f || rh <= 2.0f) return;
+
+    // Sample a wider band of the brilliant-cut prism so diagonal facets remain crisp on wide pills.
+    ImVec2 uv0(0.0f, 0.0f), uv1(1.0f, 1.0f);
+    if (rw >= rh) {
+        const float span_v = std::max(0.55f, std::min(1.0f, rh / rw));
+        uv0 = ImVec2(0.0f, 0.5f - span_v * 0.5f);
+        uv1 = ImVec2(1.0f, 0.5f + span_v * 0.5f);
+    } else {
+        const float span_u = std::max(0.55f, std::min(1.0f, rw / rh));
+        uv0 = ImVec2(0.5f - span_u * 0.5f, 0.0f);
+        uv1 = ImVec2(0.5f + span_u * 0.5f, 1.0f);
+    }
+    dl->AddImage(tid, p0, p1, uv0, uv1, tint);
 }
 
 } // namespace ui_assets

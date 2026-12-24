@@ -714,6 +714,8 @@ void RenderEquipmentPanel() {
             const ImVec2 bmin = ImGui::GetItemRectMin();
             const ImVec2 bmax = ImGui::GetItemRectMax();
             ImDrawList* dl = ImGui::GetWindowDrawList();
+            ui_assets::DrawGemSheen(dl, bmin, bmax,
+                                    IM_COL32(255, 255, 255, is_sel ? 115 : (it.id != 0 ? 72 : 35)));
 
             dl->AddText(ImVec2(bmin.x + 5.0f, bmin.y + 4.0f),
                         is_sel ? IM_COL32(150, 225, 255, 255) : IM_COL32(155, 175, 200, 210),
@@ -2499,6 +2501,12 @@ void Render() {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.5f);
 
     if (ImGui::Begin("##QuetzMainMenuDrawer", nullptr, drawer_flags)) {
+        {
+            const ImVec2 wp = ImGui::GetWindowPos();
+            const ImVec2 ws = ImGui::GetWindowSize();
+            ui_assets::DrawPanelBackground(ImGui::GetWindowDrawList(), wp,
+                                           ImVec2(wp.x + ws.x, wp.y + ws.y));
+        }
         ImGui::TextColored(ImVec4(0.94f, 0.78f, 0.40f, 1.0f), "MAIN MENU");
         ImGui::SameLine(ImGui::GetWindowWidth() - 96.0f);
         if (ImGui::SmallButton(g_edit_mode ? "Done" : "Edit")) g_edit_mode = !g_edit_mode;
@@ -2600,6 +2608,12 @@ void Render() {
         ImGui::SetNextWindowSize(ImVec2(panel_w, 0.0f), ImGuiCond_Always);
 
         if (ImGui::Begin("##QuetzMainMenuPanel", nullptr, drawer_flags)) {
+            {
+                const ImVec2 wp = ImGui::GetWindowPos();
+                const ImVec2 ws = ImGui::GetWindowSize();
+                ui_assets::DrawPanelBackground(ImGui::GetWindowDrawList(), wp,
+                                               ImVec2(wp.x + ws.x, wp.y + ws.y));
+            }
             const char* title = "Panel";
             switch (g_active_panel) {
                 case Panel::Equipment: title = "EQUIPMENT & GEARSWAP"; break;
