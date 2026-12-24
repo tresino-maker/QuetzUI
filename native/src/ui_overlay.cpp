@@ -772,8 +772,9 @@ void RenderTargetPlate() {
     if (!GetLockedTarget(e)) return;
 
     const ImGuiIO& io = ImGui::GetIO();
-    const float y_pos = g_bar_open_this_frame ? 96.0f : 14.0f;
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, y_pos),
+    const float y_pos = g_bar_open_this_frame ? 98.0f : 14.0f;
+    const float plate_cx = std::max(io.DisplaySize.x * 0.5f, io.DisplaySize.x - 16.0f - 470.0f);
+    ImGui::SetNextWindowPos(ImVec2(plate_cx, y_pos),
                             ImGuiCond_Always, ImVec2(0.5f, 0.0f));
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
                                    ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize |
@@ -1488,7 +1489,7 @@ void RenderBuffBar() {
     const double now = ImGui::GetTime();
     const float elapsed = static_cast<float>(std::max(0.0, now - sync_t));
     const float y_pos = g_castbar_visible_this_frame ? 66.0f : 18.0f;
-    const float max_w = std::min(920.0f, std::max(440.0f, io.DisplaySize.x * 0.48f));
+    const float max_w = std::max(280.0f, std::min(920.0f, io.DisplaySize.x - 970.0f));
 
     ImFont* buff_font = ImGui::GetFont();
     if (!g_party_fonts.empty()) {
@@ -2355,8 +2356,8 @@ void RenderActionBar() {
     if (!g_bar_open_this_frame) return;
 
     const ImGuiIO& io = ImGui::GetIO();
-    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, 10.0f),
-                            ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 16.0f, 10.0f),
+                            ImGuiCond_Always, ImVec2(1.0f, 0.0f));
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
                                    ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize |
                                    ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing;
