@@ -106,6 +106,10 @@ int g_menu_cursor = 0;
 bool g_menu_scroll_to_cursor = false;
 int g_menu_open_frame = 0;
 char g_menu_search[64] = {};
+int g_ctx_magic_type_idx = 0;
+int g_ctx_magic_sort_mode = 0; // 0=Type+A-Z, 1=A-Z, 2=MP Cost
+bool g_ctx_magic_focus_bar = false;
+int g_ctx_magic_bar_cursor = 0;
 std::string g_toast_text;
 double g_toast_until = 0.0;
 
@@ -160,6 +164,8 @@ bool g_ctrl_held = false;
 bool g_alt_held = false;
 bool g_bar_open_this_frame = false;
 bool g_bar_dpad_active = false;
+float g_bar_left_x = 0.0f;
+float g_bar_bottom_y = 0.0f;
 float g_last_disp_w = 1280.0f;
 float g_last_disp_h = 720.0f;
 bool g_prev_event_pause = false;
@@ -513,6 +519,38 @@ std::vector<RootMenuItem> BuildRootMenuItems(const EntityInfo& tgt) {
     return items;
 }
 
+int CtxMagicTypeRank(const std::string& t) {
+    static const char* kOrder[] = {
+        "Blue Magic", "Healing", "Enhancing", "Enfeebling", "Elemental",
+        "Dark", "Divine", "Ninjutsu", "Song", "Summoning", "Geomancy",
+    };
+    for (int i = 0; i < static_cast<int>(sizeof(kOrder) / sizeof(kOrder[0])); ++i) {
+        if (t == kOrder[i]) return i;
+    }
+    return 100;
+}
+
+std::vector<std::string> GetCtxMagicTypes(const std::vector<ActionEntry>& spells) {
+    std::vector<std::string> present;
+    for (const auto& s : spells) {
+        const std::string ty = s.tooltip.empty() ? std::string("Spell") : s.tooltip;
+        if (std::find(present.begin(), present.end(), ty) == present.end()) {
+            present.push_back(ty);
+        }
+    }
+    std::sort(present.begin(), present.end(), [](const std::string& a, const std::string& b) {
+        const int ra = CtxMagicTypeRank(a);
+        const int rb = CtxMagicTypeRank(b);
+        if (ra != rb) return ra < rb;
+        return a < b;
+    });
+    std::vector<std::string> out;
+    out.reserve(present.size() + 1);
+    out.push_back("All");
+    for (auto& ty : present) out.push_back(std::move(ty));
+    return out;
+}
+
 std::vector<ActionEntry> BuildSubmenuEntries(ActionMenuPage page) {
     std::vector<ActionEntry> src;
     {
@@ -526,6 +564,38 @@ std::vector<ActionEntry> BuildSubmenuEntries(ActionMenuPage page) {
             default: break;
         }
     }
+    if (page == ActionMenuPage::Magic) {
+        auto types = GetCtxMagicTypes(src);
+        g_ctx_magic_type_idx = std::max(0, std::min(static_cast<int>(types.size()) - 1, g_ctx_magic_type_idx));
+        const bool filter_type = (g_ctx_magic_type_idx > 0);
+        const std::string want_type = filter_type ? types[g_ctx_magic_type_idx] : std::string();
+
+        std::vector<ActionEntry> out;
+        out.reserve(src.size());
+        for (const auto& e : src) {
+            const std::string ty = e.tooltip.empty() ? std::string("Spell") : e.tooltip;
+            if (filter_type && ty != want_type) continue;
+            out.push_back(e);
+        }
+        std::sort(out.begin(), out.end(), [](const ActionEntry& a, const ActionEntry& b) {
+            if (g_ctx_magic_sort_mode == 1) {
+                return a.name < b.name;
+            }
+            if (g_ctx_magic_sort_mode == 2) {
+                if (a.mp_cost != b.mp_cost) return a.mp_cost < b.mp_cost;
+                return a.name < b.name;
+            }
+            const std::string ta = a.tooltip.empty() ? std::string("Spell") : a.tooltip;
+            const std::string tb = b.tooltip.empty() ? std::string("Spell") : b.tooltip;
+            const int ra = CtxMagicTypeRank(ta);
+            const int rb = CtxMagicTypeRank(tb);
+            if (ra != rb) return ra < rb;
+            if (ta != tb) return ta < tb;
+            return a.name < b.name;
+        });
+        return out;
+    }
+
     const std::string fl = ToLower(g_menu_search);
     if (fl.empty()) return src;
 
@@ -545,6 +615,11 @@ void ExecuteRootItem(const RootMenuItem& item) {
         g_menu_cursor = 0;
         g_menu_scroll_to_cursor = true;
         g_menu_search[0] = '\0';
+        if (g_menu_page == ActionMenuPage::Magic) {
+            g_ctx_magic_focus_bar = false;
+            g_ctx_magic_type_idx = 0;
+            g_ctx_magic_bar_cursor = 0;
+        }
     } else if (!item.command.empty()) {
         PushCommand(item.command);
         g_action_menu_open.store(false, std::memory_order_relaxed);
@@ -595,6 +670,65 @@ void HandleActionMenuInput(WORD pressed, WORD hold_dpad, WORD confirm_btn, WORD 
             g_action_menu_open.store(false, std::memory_order_relaxed);
         }
     } else {
+        if (g_menu_page == ActionMenuPage::Magic) {
+            std::vector<ActionEntry> spells_copy;
+            {
+                std::lock_guard<std::mutex> lock(g_data_mutex);
+                spells_copy = g_learned.spells;
+            }
+            auto types = GetCtxMagicTypes(spells_copy);
+            const int num_types = static_cast<int>(types.size());
+            if (pressed & kBtnX) {
+                g_ctx_magic_focus_bar = !g_ctx_magic_focus_bar;
+                if (g_ctx_magic_focus_bar) {
+                    g_ctx_magic_bar_cursor = std::max(0, std::min(num_types - 1, g_ctx_magic_type_idx));
+                }
+                return;
+            }
+            if ((pressed & kBtnLeftShoulder) || (pressed & kBtnRightShoulder)) {
+                const int delta = (pressed & kBtnRightShoulder) ? 1 : -1;
+                g_ctx_magic_type_idx = WrapIndex(g_ctx_magic_type_idx + delta, num_types);
+                g_ctx_magic_bar_cursor = g_ctx_magic_type_idx;
+                g_menu_cursor = 0;
+                g_menu_scroll_to_cursor = true;
+                return;
+            }
+            if (g_ctx_magic_focus_bar) {
+                if (dpad_left_edge || dpad_left_hold) {
+                    g_ctx_magic_bar_cursor = WrapIndex(g_ctx_magic_bar_cursor - 1, num_types + 1);
+                    if (g_ctx_magic_bar_cursor < num_types) {
+                        g_ctx_magic_type_idx = g_ctx_magic_bar_cursor;
+                        g_menu_cursor = 0;
+                        g_menu_scroll_to_cursor = true;
+                    }
+                }
+                if (dpad_right_edge || dpad_right_hold) {
+                    g_ctx_magic_bar_cursor = WrapIndex(g_ctx_magic_bar_cursor + 1, num_types + 1);
+                    if (g_ctx_magic_bar_cursor < num_types) {
+                        g_ctx_magic_type_idx = g_ctx_magic_bar_cursor;
+                        g_menu_cursor = 0;
+                        g_menu_scroll_to_cursor = true;
+                    }
+                }
+                if (dpad_down_edge) {
+                    g_ctx_magic_focus_bar = false;
+                }
+                if (pressed & confirm_btn) {
+                    if (g_ctx_magic_bar_cursor == num_types) {
+                        g_ctx_magic_sort_mode = (g_ctx_magic_sort_mode + 1) % 3;
+                        g_menu_cursor = 0;
+                        g_menu_scroll_to_cursor = true;
+                    } else {
+                        g_ctx_magic_type_idx = g_ctx_magic_bar_cursor;
+                        g_ctx_magic_focus_bar = false;
+                    }
+                }
+                if (pressed & cancel_btn) {
+                    g_ctx_magic_focus_bar = false;
+                }
+                return;
+            }
+        }
         auto entries = BuildSubmenuEntries(g_menu_page);
         const int count = static_cast<int>(entries.size());
         if (count > 0) g_menu_cursor = WrapIndex(g_menu_cursor, count);
@@ -691,34 +825,28 @@ void DrawEntityReticle(ImDrawList* dl, const EntityInfo& e,
 
     const int alpha = is_preview ? 155 : 255;
     ImU32 color = is_preview ? IM_COL32(255, 255, 255, alpha) : KindColorU32(e.kind, alpha);
-    const double t = ImGui::GetTime();
-    const float pulse = is_preview ? 0.0f : (static_cast<float>(std::sin(t * 5.0)) * 3.0f);
     const bool on_screen = !behind && sx >= 0.0f && sx <= disp_w && sy >= 0.0f && sy <= disp_h;
 
     if (on_screen) {
         const float dist = std::max(1.0f, e.distance);
-        float base = std::max(24.0f, std::min(68.0f, 64.0f - (dist - 3.0f) * 1.15f));
-        const float hw = base + pulse;
-        const float hh = base * 1.12f + pulse;
-        if (ui_assets::HasAsset(ui_assets::AssetId::Reticle)) {
-            ImU32 ret_tint = IM_COL32(255, 246, 224, alpha);
-            if (is_preview) {
-                ret_tint = IM_COL32(225, 240, 255, 145);
-            } else if (e.kind == EntityKind::Enemy) {
-                ret_tint = IM_COL32(255, 168, 128, alpha);
-            } else if (e.kind == EntityKind::Party || e.kind == EntityKind::Self) {
-                ret_tint = IM_COL32(142, 255, 238, alpha);
-            } else if (e.kind == EntityKind::Npc) {
-                ret_tint = IM_COL32(178, 255, 184, alpha);
+        const float base = std::max(24.0f, std::min(68.0f, 64.0f - (dist - 3.0f) * 1.15f));
+        const float hw = base;
+        const float hh = base * 1.12f;
+        DrawCornerBrackets(dl, sx, sy, hw, hh, std::max(10.0f, hw * 0.36f), color, is_preview ? 2.0f : 3.4f);
+        if (!is_preview) {
+            // Static antique-gold corner pips to complement Aht Urhgan framing without motion.
+            const ImU32 pip_col = IM_COL32(240, 204, 118, alpha);
+            const float xs[2] = { sx - hw, sx + hw };
+            const float ys[2] = { sy - hh, sy + hh };
+            for (float px : xs) {
+                for (float py : ys) {
+                    dl->AddCircleFilled(ImVec2(px, py), 3.2f, IM_COL32(0, 0, 0, 220), 8);
+                    dl->AddCircleFilled(ImVec2(px, py), 2.1f, pip_col, 8);
+                }
             }
-            ui_assets::DrawRotatedQuad(dl, ui_assets::AssetId::Reticle,
-                                       ImVec2(sx, sy), base * 1.24f + pulse,
-                                       static_cast<float>(t * 0.42), ret_tint);
-        } else {
-            DrawCornerBrackets(dl, sx, sy, hw, hh, std::max(8.0f, hw * 0.36f), color, is_preview ? 1.8f : 2.8f);
         }
 
-        const float chev_y = sy - hh - 8.0f + (is_preview ? 0.0f : static_cast<float>(std::sin(t * 6.0)) * 2.5f);
+        const float chev_y = sy - hh - 8.0f;
         dl->AddTriangleFilled(ImVec2(sx - 8.0f, chev_y - 9.0f), ImVec2(sx + 8.0f, chev_y - 9.0f), ImVec2(sx, chev_y), IM_COL32(0, 0, 0, 200));
         dl->AddTriangleFilled(ImVec2(sx - 6.5f, chev_y - 8.0f), ImVec2(sx + 6.5f, chev_y - 8.0f), ImVec2(sx, chev_y - 1.5f), color);
 
@@ -804,10 +932,13 @@ void RenderTargetPlate() {
     if (!GetLockedTarget(e)) return;
 
     const ImGuiIO& io = ImGui::GetIO();
-    const float y_pos = g_bar_open_this_frame ? 98.0f : 14.0f;
-    const float plate_cx = std::max(io.DisplaySize.x * 0.5f, io.DisplaySize.x - 16.0f - 470.0f);
-    ImGui::SetNextWindowPos(ImVec2(plate_cx, y_pos),
-                            ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    const float fallback_left = std::max(16.0f, io.DisplaySize.x - 16.0f - 1134.0f);
+    const float bar_left = (g_bar_open_this_frame && g_bar_left_x > 16.0f) ? g_bar_left_x : fallback_left;
+    const float y_pos = (g_bar_open_this_frame && g_bar_bottom_y > 40.0f) ? (g_bar_bottom_y + 10.0f) : 14.0f;
+    const float plate_w = std::min(840.0f, std::max(520.0f, io.DisplaySize.x - bar_left - 16.0f));
+    ImGui::SetNextWindowPos(ImVec2(bar_left, y_pos),
+                            ImGuiCond_Always, ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(plate_w, 0.0f), ImGuiCond_Always);
     const ImGuiWindowFlags flags = ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
                                    ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize |
                                    ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing;
@@ -815,7 +946,8 @@ void RenderTargetPlate() {
     const ImVec4 col = KindColorVec(e.kind);
     ImGui::PushStyleColor(ImGuiCol_Border, col);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 2.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 8.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(18.0f, 14.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(10.0f, 10.0f));
 
     int player_status = 0;
     uint32_t player_target_index = 0;
@@ -829,66 +961,91 @@ void RenderTargetPlate() {
 
     if (ImGui::Begin("##QuetzTargetPlate", nullptr, flags)) {
         PaintCurrentWindowBackdrop();
-        ImGui::TextColored(col, "[%s]", KindTag(e.kind));
-        ImGui::SameLine();
-        ImGui::TextUnformatted(e.name.c_str());
-        ImGui::SameLine(0.0f, 14.0f);
-        ImGui::Text("%.1fy", e.distance);
+
+        ImFont* active_font = nullptr;
+        if (!g_party_fonts.empty()) {
+            const int fi = std::max(0, std::min(static_cast<int>(g_party_fonts.size()) - 1,
+                                                g_party_font_idx.load(std::memory_order_relaxed)));
+            active_font = g_party_fonts[fi].font;
+        }
+        if (active_font) {
+            ImGui::PushFont(active_font);
+            ImGui::SetWindowFontScale(1.18f);
+        } else {
+            ImGui::SetWindowFontScale(1.85f);
+        }
+
+        ImDrawList* tdl = ImGui::GetWindowDrawList();
+        const ImVec2 hpos = ImGui::GetCursorScreenPos();
+        std::string hdr = std::string("[") + KindTag(e.kind) + "]  " + e.name;
+        const ImU32 kind_u32 = KindColorU32(e.kind, 255);
+        AddTextStrongOutlined(tdl, hpos, kind_u32, hdr.c_str());
+        float hx = hpos.x + ImGui::CalcTextSize(hdr.c_str()).x + 20.0f;
+
+        char dist_buf[32];
+        std::snprintf(dist_buf, sizeof(dist_buf), "%.1fy", e.distance);
+        AddTextStrongOutlined(tdl, ImVec2(hx, hpos.y), IM_COL32(246, 242, 232, 255), dist_buf);
+        hx += ImGui::CalcTextSize(dist_buf).x + 18.0f;
+
         if (e.claim_id != 0) {
-            ImGui::SameLine();
-            ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.30f, 1.0f), "[CLAIMED]");
+            AddTextStrongOutlined(tdl, ImVec2(hx, hpos.y), IM_COL32(255, 145, 76, 255), "[CLAIMED]");
+            hx += ImGui::CalcTextSize("[CLAIMED]").x + 12.0f;
         }
         if (e.status == 1) {
-            ImGui::SameLine();
-            ImGui::TextColored(ImVec4(1.0f, 0.25f, 0.25f, 1.0f), "[ENGAGED]");
+            AddTextStrongOutlined(tdl, ImVec2(hx, hpos.y), IM_COL32(255, 72, 72, 255), "[ENGAGED]");
+            hx += ImGui::CalcTextSize("[ENGAGED]").x + 12.0f;
         }
         if (player_locked) {
-            ImGui::SameLine();
-            ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.20f, 1.0f), "[LOCK-ON]");
+            AddTextStrongOutlined(tdl, ImVec2(hx, hpos.y), IM_COL32(255, 178, 56, 255), "[LOCK-ON]");
         }
+        ImGui::Dummy(ImVec2(plate_w - 36.0f, ImGui::GetTextLineHeight()));
 
         char hp_overlay[32];
         std::snprintf(hp_overlay, sizeof(hp_overlay), "%d%%", e.hpp);
         {
+            const float hp_w = plate_w - 36.0f;
+            const float hp_h = 34.0f;
             const float hp_frac = std::max(0.0f, std::min(1.0f, e.hpp / 100.0f));
             const ImVec2 bp0 = ImGui::GetCursorScreenPos();
-            const ImVec2 bp1(bp0.x + 240.0f, bp0.y + 18.0f);
-            ImDrawList* tdl = ImGui::GetWindowDrawList();
+            const ImVec2 bp1(bp0.x + hp_w, bp0.y + hp_h);
             ui_assets::DrawBar(tdl, bp0, bp1, hp_frac, KindColorU32(e.kind, 245));
             const ImVec2 ts = ImGui::CalcTextSize(hp_overlay);
             AddTextStrongOutlined(tdl,
-                                  ImVec2(bp0.x + (240.0f - ts.x) * 0.5f, bp0.y + (18.0f - ts.y) * 0.5f),
+                                  ImVec2(bp0.x + (hp_w - ts.x) * 0.5f, bp0.y + (hp_h - ts.y) * 0.5f),
                                   IM_COL32(250, 246, 232, 255), hp_overlay);
-            ImGui::Dummy(ImVec2(240.0f, 18.0f));
+            ImGui::Dummy(ImVec2(hp_w, hp_h));
         }
 
-        ImGui::SameLine();
-        if (ImGui::SmallButton("Actions")) {
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(12.0f, 6.0f));
+        if (ImGui::Button("Actions")) {
             OpenTargetMenu();
         }
         if (e.kind == EntityKind::Enemy) {
             ImGui::SameLine();
             if (player_status == 1 && e.index == player_target_index) {
-                if (ImGui::SmallButton("Disengage")) PushCommand("input /attackoff");
+                if (ImGui::Button("Disengage")) PushCommand("input /attackoff");
             } else if (player_status == 1) {
-                if (ImGui::SmallButton("Switch")) PushCommand("quetz engage " + std::to_string(e.id));
+                if (ImGui::Button("Switch")) PushCommand("quetz engage " + std::to_string(e.id));
             } else {
-                if (ImGui::SmallButton("Attack")) PushCommand("quetz engage " + std::to_string(e.id));
+                if (ImGui::Button("Attack")) PushCommand("quetz engage " + std::to_string(e.id));
             }
         } else if (e.kind == EntityKind::Npc) {
             ImGui::SameLine();
-            if (ImGui::SmallButton("Talk")) PushCommand("quetz interact " + std::to_string(e.id));
+            if (ImGui::Button("Talk")) PushCommand("quetz interact " + std::to_string(e.id));
         }
         if (player_locked) {
             ImGui::SameLine();
-            if (ImGui::SmallButton("Unlock")) PushCommand("quetz unlock");
+            if (ImGui::Button("Unlock")) PushCommand("quetz unlock");
         }
         ImGui::SameLine();
-        if (ImGui::SmallButton("Clear")) ClearTarget();
-        DecorateCurrentWindow(IM_COL32(255, 245, 224, 248), 18.0f, 4.0f);
+        if (ImGui::Button("Clear")) ClearTarget();
+        ImGui::PopStyleVar();
+
+        if (active_font) ImGui::PopFont();
+        DecorateCurrentWindow(IM_COL32(255, 245, 224, 248), 24.0f, 5.0f);
     }
     ImGui::End();
-    ImGui::PopStyleVar(2);
+    ImGui::PopStyleVar(3);
     ImGui::PopStyleColor();
 }
 
@@ -909,7 +1066,9 @@ void RenderTargetActionMenu() {
     // Anchor bottom-left like FFXI's classic action menu; expand upward when submenus open.
     ImGui::SetNextWindowPos(ImVec2(20.0f, io.DisplaySize.y - 24.0f),
                             ImGuiCond_Always, ImVec2(0.0f, 1.0f));
-    const float menu_w = (g_menu_page == ActionMenuPage::Root) ? 290.0f : 360.0f;
+    const float menu_w = (g_menu_page == ActionMenuPage::Root)
+                             ? 290.0f
+                             : ((g_menu_page == ActionMenuPage::Magic) ? 470.0f : 360.0f);
     ImGui::SetNextWindowSize(ImVec2(menu_w, 0.0f), ImGuiCond_Always);
 
     const ImVec4 col = KindColorVec(tgt.kind);
@@ -986,16 +1145,92 @@ void RenderTargetActionMenu() {
             }
             ImGui::SameLine();
             ImGui::TextColored(col, "%s", page_name);
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(-1.0f);
-            ImGui::InputTextWithHint("##MenuSearch", "Filter...", g_menu_search, sizeof(g_menu_search));
-            ImGui::Separator();
+            const bool is_magic = (g_menu_page == ActionMenuPage::Magic);
+            if (!is_magic) {
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(-1.0f);
+                ImGui::InputTextWithHint("##MenuSearch", "Filter...", g_menu_search, sizeof(g_menu_search));
+                ImGui::Separator();
+            } else {
+                std::vector<ActionEntry> all_spells;
+                {
+                    std::lock_guard<std::mutex> lock(g_data_mutex);
+                    all_spells = g_learned.spells;
+                }
+                auto types = GetCtxMagicTypes(all_spells);
+                const int num_types = static_cast<int>(types.size());
+                g_ctx_magic_type_idx = std::max(0, std::min(num_types - 1, g_ctx_magic_type_idx));
+                g_ctx_magic_bar_cursor = std::max(0, std::min(num_types, g_ctx_magic_bar_cursor));
+
+                static const char* kSortLabels[3] = { "Sort: Type", "Sort: A-Z", "Sort: MP" };
+                const ImVec4 kFocusBorder(0.42f, 0.88f, 1.0f, 1.0f);
+                const ImVec4 kIdleBorder(0.76f, 0.60f, 0.28f, 0.55f);
+
+                ImGui::PushStyleColor(ImGuiCol_Border, g_ctx_magic_focus_bar ? kFocusBorder : kIdleBorder);
+                ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, g_ctx_magic_focus_bar ? 2.0f : 1.0f);
+                ImGui::BeginChild("##CtxMagicFilterBar", ImVec2(0.0f, 0.0f),
+                                  ImGuiChildFlags_Borders | ImGuiChildFlags_AutoResizeY,
+                                  ImGuiWindowFlags_NoScrollbar);
+                const float max_x = ImGui::GetWindowPos().x + ImGui::GetWindowContentRegionMax().x;
+                for (int i = 0; i < num_types; ++i) {
+                    const bool is_active = (i == g_ctx_magic_type_idx);
+                    const bool is_bfoc = (g_ctx_magic_focus_bar && i == g_ctx_magic_bar_cursor);
+                    if (i > 0) {
+                        const float next_w = ImGui::CalcTextSize(types[i].c_str()).x + 18.0f;
+                        const float last_x = ImGui::GetItemRectMax().x;
+                        if (last_x + ImGui::GetStyle().ItemSpacing.x + next_w < max_x) {
+                            ImGui::SameLine();
+                        }
+                    }
+                    ImGui::PushID(i);
+                    if (is_active) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.20f, 0.42f, 0.68f, 0.96f));
+                    if (is_bfoc) {
+                        ImGui::PushStyleColor(ImGuiCol_Border, kFocusBorder);
+                        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.0f);
+                    }
+                    if (ImGui::SmallButton(types[i].c_str())) {
+                        g_ctx_magic_type_idx = i;
+                        g_ctx_magic_bar_cursor = i;
+                        g_ctx_magic_focus_bar = false;
+                        g_menu_cursor = 0;
+                        g_menu_scroll_to_cursor = true;
+                    }
+                    if (is_bfoc) { ImGui::PopStyleVar(); ImGui::PopStyleColor(); }
+                    if (is_active) ImGui::PopStyleColor();
+                    ImGui::PopID();
+                }
+                {
+                    const char* slbl = kSortLabels[g_ctx_magic_sort_mode % 3];
+                    const float next_w = ImGui::CalcTextSize(slbl).x + 18.0f;
+                    const float last_x = ImGui::GetItemRectMax().x;
+                    if (last_x + ImGui::GetStyle().ItemSpacing.x + next_w < max_x) {
+                        ImGui::SameLine();
+                    }
+                    const bool is_bfoc = (g_ctx_magic_focus_bar && g_ctx_magic_bar_cursor == num_types);
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.34f, 0.28f, 0.95f));
+                    if (is_bfoc) {
+                        ImGui::PushStyleColor(ImGuiCol_Border, kFocusBorder);
+                        ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.0f);
+                    }
+                    if (ImGui::SmallButton(slbl)) {
+                        g_ctx_magic_sort_mode = (g_ctx_magic_sort_mode + 1) % 3;
+                        g_ctx_magic_bar_cursor = num_types;
+                        g_menu_cursor = 0;
+                        g_menu_scroll_to_cursor = true;
+                    }
+                    if (is_bfoc) { ImGui::PopStyleVar(); ImGui::PopStyleColor(); }
+                    ImGui::PopStyleColor();
+                }
+                ImGui::EndChild();
+                ImGui::PopStyleVar();
+                ImGui::PopStyleColor();
+            }
 
             auto entries = BuildSubmenuEntries(g_menu_page);
             const int count = static_cast<int>(entries.size());
             if (count > 0) g_menu_cursor = WrapIndex(g_menu_cursor, count);
 
-            if (allow_kb) {
+            if (allow_kb && !(is_magic && g_ctx_magic_focus_bar)) {
                 if (count > 0) {
                     if (ImGui::IsKeyPressed(ImGuiKey_UpArrow, true)) {
                         g_menu_cursor = std::max(0, g_menu_cursor - 1);
@@ -1026,35 +1261,55 @@ void RenderTargetActionMenu() {
                 }
             }
 
+            const bool list_focused = !is_magic || !g_ctx_magic_focus_bar;
+            const ImVec4 kListFocusBorder(0.42f, 0.88f, 1.0f, 1.0f);
+            const ImVec4 kListIdleBorder(0.76f, 0.60f, 0.28f, 0.55f);
+            ImGui::PushStyleColor(ImGuiCol_Border, list_focused ? kListFocusBorder : kListIdleBorder);
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, (is_magic && list_focused) ? 2.0f : 1.0f);
             ImGui::BeginChild("##ActionSubList", ImVec2(0.0f, 256.0f), true);
+            const float row_w = is_magic ? 370.0f : 248.0f;
+            const float btn_x = is_magic ? 386.0f : 262.0f;
             for (int i = 0; i < count; ++i) {
                 const auto& e = entries[i];
-                const bool sel = (i == g_menu_cursor);
+                const bool sel = (list_focused && i == g_menu_cursor);
                 ImGui::PushID(i);
 
-                char row[128];
+                const ImTextureID elem_icon = is_magic ? ui_assets::GetElementIcon(e.element) : static_cast<ImTextureID>(0);
+                const char* pad = elem_icon ? "      " : "";
+                char row[176];
                 if (e.kind == "item") {
                     if (e.tooltip == "Equipped") std::snprintf(row, sizeof(row), "%s  [Eq]", e.name.c_str());
                     else if (e.tooltip == "Temporary") std::snprintf(row, sizeof(row), "%s  [Temp] x%d", e.name.c_str(), e.count);
                     else if (e.count > 0) std::snprintf(row, sizeof(row), "%s  (x%d)", e.name.c_str(), e.count);
                     else std::snprintf(row, sizeof(row), "%s", e.name.c_str());
-                } else if (e.mp_cost > 0) std::snprintf(row, sizeof(row), "%s  (%d MP)", e.name.c_str(), e.mp_cost);
-                else if (e.tp_cost > 0) std::snprintf(row, sizeof(row), "%s  (%d TP)", e.name.c_str(), e.tp_cost);
-                else std::snprintf(row, sizeof(row), "%s", e.name.c_str());
+                } else if (is_magic && g_ctx_magic_type_idx == 0 && !e.tooltip.empty()) {
+                    if (e.mp_cost > 0) std::snprintf(row, sizeof(row), "%s%s  [%s]  (%d MP)", pad, e.name.c_str(), e.tooltip.c_str(), e.mp_cost);
+                    else std::snprintf(row, sizeof(row), "%s%s  [%s]", pad, e.name.c_str(), e.tooltip.c_str());
+                } else if (e.mp_cost > 0) std::snprintf(row, sizeof(row), "%s%s  (%d MP)", pad, e.name.c_str(), e.mp_cost);
+                else if (e.tp_cost > 0) std::snprintf(row, sizeof(row), "%s%s  (%d TP)", pad, e.name.c_str(), e.tp_cost);
+                else std::snprintf(row, sizeof(row), "%s%s", pad, e.name.c_str());
 
+                const float row_h = elem_icon ? 22.0f : 20.0f;
                 if (sel) ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(col.x * 0.45f, col.y * 0.45f, col.z * 0.45f, 0.92f));
-                if (ImGui::Selectable(row, sel, 0, ImVec2(248.0f, 20.0f))) {
+                if (ImGui::Selectable(row, sel, 0, ImVec2(row_w, row_h))) {
                     g_menu_cursor = i;
+                    g_ctx_magic_focus_bar = false;
                     PushCommand(BuildImmediateCommand(e, tgt));
                     want_close = true;
                 }
                 if (sel) ImGui::PopStyleColor();
+                if (elem_icon) {
+                    const ImVec2 rmin = ImGui::GetItemRectMin();
+                    ImGui::GetWindowDrawList()->AddImage(elem_icon,
+                                                         ImVec2(rmin.x + 3.0f, rmin.y + 2.0f),
+                                                         ImVec2(rmin.x + 21.0f, rmin.y + 20.0f));
+                }
                 if (sel && g_menu_scroll_to_cursor) {
                     ImGui::SetScrollHereY(0.5f);
                     g_menu_scroll_to_cursor = false;
                 }
 
-                ImGui::SameLine(262.0f);
+                ImGui::SameLine(btn_x);
                 if (ImGui::SmallButton("+Bar")) {
                     QueueAssignToActiveSlot(e.kind, e.name, e.target);
                 }
@@ -1069,9 +1324,15 @@ void RenderTargetActionMenu() {
                 ImGui::TextDisabled("(no learned/available actions match)");
             }
             ImGui::EndChild();
+            ImGui::PopStyleVar();
+            ImGui::PopStyleColor();
 
             const bool cib = (g_host && g_host->controller_get_confirm_is_b) ? (g_host->controller_get_confirm_is_b() != 0) : false;
-            ImGui::TextDisabled("D-Pad U/D: Scroll (hold) | L/R: Page | %s: Use | Y/+Bar: Macro | %s: Back", cib ? "B" : "A", cib ? "A" : "B");
+            if (is_magic) {
+                ImGui::TextDisabled("X: Filter/Sort | LB/RB: Type | L/R: Page | %s: Cast | Y/+Bar: Macro | %s: Back", cib ? "B" : "A", cib ? "A" : "B");
+            } else {
+                ImGui::TextDisabled("D-Pad U/D: Scroll (hold) | L/R: Page | %s: Use | Y/+Bar: Macro | %s: Back", cib ? "B" : "A", cib ? "A" : "B");
+            }
         }
         DecorateCurrentWindow(IM_COL32(255, 245, 224, 248), 20.0f, 4.0f);
     }
@@ -1533,7 +1794,10 @@ void RenderBuffBar() {
     const double now = ImGui::GetTime();
     const float elapsed = static_cast<float>(std::max(0.0, now - sync_t));
     const float y_pos = g_castbar_visible_this_frame ? 66.0f : 18.0f;
-    const float max_w = std::max(280.0f, std::min(920.0f, io.DisplaySize.x - 970.0f));
+    const float bar_left = (g_bar_open_this_frame && g_bar_left_x > 100.0f)
+                               ? g_bar_left_x
+                               : (io.DisplaySize.x - 16.0f - 1134.0f);
+    const float max_w = std::max(260.0f, std::min(920.0f, bar_left - 36.0f));
 
     ImFont* buff_font = ImGui::GetFont();
     if (!g_party_fonts.empty()) {
@@ -1615,7 +1879,7 @@ void RenderBuffBar() {
                                 IM_COL32(255, 255, 255, b.is_debuff ? 85 : 108));
 
         if (elem_tex) {
-            const float iy = p0.y + (pill_h - 8.0f - icon_sz) * 0.5f;
+            const float iy = p0.y + (pill_h - icon_sz) * 0.5f + 1.5f;
             dl->AddImage(elem_tex,
                          ImVec2(p0.x + icon_pad_l, iy),
                          ImVec2(p0.x + icon_pad_l + icon_sz, iy + icon_sz));
@@ -1624,7 +1888,7 @@ void RenderBuffBar() {
         const float text_x = elem_tex
                                  ? (p0.x + icon_pad_l + icon_sz + icon_gap)
                                  : (p0.x + (pw - ts.x) * 0.5f);
-        const ImVec2 tpos(text_x, p0.y + (pill_h - 8.0f - ts.y) * 0.5f);
+        const ImVec2 tpos(text_x, p0.y + (pill_h - ts.y) * 0.5f + 3.0f);
         const ImU32 outline = IM_COL32(0, 0, 0, 235);
         dl->AddText(buff_font, font_sz, ImVec2(tpos.x - 1.5f, tpos.y), outline, label);
         dl->AddText(buff_font, font_sz, ImVec2(tpos.x + 1.5f, tpos.y), outline, label);
@@ -1635,8 +1899,8 @@ void RenderBuffBar() {
 
         if (rem >= 0.0f && b.duration > 0.5f) {
             const float frac = std::max(0.0f, std::min(1.0f, rem / b.duration));
-            const ImVec2 bp0(p0.x + 6.0f, p1.y - 8.0f);
-            const ImVec2 bp1(p1.x - 6.0f, p1.y - 3.0f);
+            const ImVec2 bp0(p0.x + 6.0f, p1.y - 6.5f);
+            const ImVec2 bp1(p1.x - 6.0f, p1.y - 2.5f);
             dl->AddRectFilled(bp0, bp1, IM_COL32(10, 14, 22, 220), 2.0f);
             if (frac > 0.0f) {
                 const float fx1 = bp0.x + (bp1.x - bp0.x) * frac;
@@ -2431,7 +2695,11 @@ void RenderDiagnosticsWindow() {
 }
 
 void RenderActionBar() {
-    if (!g_bar_open_this_frame) return;
+    if (!g_bar_open_this_frame) {
+        g_bar_left_x = 0.0f;
+        g_bar_bottom_y = 0.0f;
+        return;
+    }
 
     const ImGuiIO& io = ImGui::GetIO();
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 16.0f, 10.0f),
@@ -2455,8 +2723,15 @@ void RenderActionBar() {
     const int sel = g_selected_slot[pal];
     const ImVec4 accent = (pal == 0) ? ImVec4(0.35f, 0.72f, 1.00f, 1.0f) : ImVec4(1.00f, 0.78f, 0.30f, 1.0f);
 
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f, 7.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 9.0f));
     if (ImGui::Begin("##QuetzTopMacroBar", nullptr, flags)) {
+        ImGui::SetWindowFontScale(1.20f);
+        {
+            const ImVec2 bwp = ImGui::GetWindowPos();
+            const ImVec2 bws = ImGui::GetWindowSize();
+            g_bar_left_x = bwp.x;
+            g_bar_bottom_y = bwp.y + bws.y;
+        }
         PaintCurrentWindowBackdrop();
         ImGui::TextColored(accent, pal == 0 ? "[CTRL / LT]" : "[ALT / RT]");
         ImGui::SameLine();
@@ -2473,7 +2748,7 @@ void RenderActionBar() {
         }
 
         for (int i = 0; i < kNumSlots; ++i) {
-            if (i > 0) ImGui::SameLine(0.0f, 4.0f);
+            if (i > 0) ImGui::SameLine(0.0f, 5.0f);
             const auto& slot = slots[i];
             const bool is_sel = (i == sel);
             std::string btn = std::string(SlotKeyLabel(i)) + "\n" + (slot.label.empty() ? "-" : slot.label);
@@ -2487,7 +2762,7 @@ void RenderActionBar() {
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.10f, 0.13f, 0.18f, 0.70f));
             }
 
-            if (ImGui::Button(btn.c_str(), ImVec2(84.0f, 44.0f))) {
+            if (ImGui::Button(btn.c_str(), ImVec2(102.0f, 54.0f))) {
                 g_selected_slot[pal] = i;
                 if (!slot.command.empty()) PushCommand(slot.command);
             }
@@ -2520,8 +2795,8 @@ void RenderActionBar() {
             }
             ImGui::PopID();
         }
-        ImGui::SameLine(0.0f, 6.0f);
-        if (ImGui::Button("+##AssignBtn", ImVec2(32.0f, 44.0f))) g_picker_open = true;
+        ImGui::SameLine(0.0f, 7.0f);
+        if (ImGui::Button("+##AssignBtn", ImVec2(38.0f, 54.0f))) g_picker_open = true;
         DecorateCurrentWindow(IM_COL32(255, 245, 224, 248), 18.0f, 4.0f);
     }
     ImGui::End();
@@ -2761,6 +3036,7 @@ void Render() {
     g_frame_hover_id = 0;
     if (g_quetz_mode.load(std::memory_order_relaxed) && !g_in_event.load(std::memory_order_relaxed)) {
         RenderTargetReticles();
+        RenderActionBar();
         RenderCastBar();
         RenderBuffBar();
         RenderTargetPlate();
@@ -2770,7 +3046,6 @@ void Render() {
         RenderPartyList();
         RenderMinimap();
         RenderBattleLog();
-        RenderActionBar();
         ui_main_menu::Render();
     }
     RenderDiagnosticsWindow();
