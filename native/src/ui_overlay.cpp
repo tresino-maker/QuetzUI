@@ -1488,16 +1488,24 @@ void RenderBuffBar() {
     const double now = ImGui::GetTime();
     const float elapsed = static_cast<float>(std::max(0.0, now - sync_t));
     const float y_pos = g_castbar_visible_this_frame ? 66.0f : 18.0f;
-    const float max_w = std::min(540.0f, std::max(260.0f, io.DisplaySize.x * 0.34f));
+    const float max_w = std::min(920.0f, std::max(440.0f, io.DisplaySize.x * 0.48f));
+
+    ImFont* buff_font = ImGui::GetFont();
+    if (!g_party_fonts.empty()) {
+        const int fi = std::max(0, std::min(static_cast<int>(g_party_fonts.size()) - 1,
+                                            g_party_font_idx.load(std::memory_order_relaxed)));
+        if (g_party_fonts[fi].font) buff_font = g_party_fonts[fi].font;
+    }
+    const float font_sz = 22.0f;
 
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
     if (!dl) return;
 
     float cx = 20.0f;
     float cy = y_pos;
-    const float pill_h = 24.0f;
-    const float gap_x = 5.0f;
-    const float gap_y = 5.0f;
+    const float pill_h = 48.0f;
+    const float gap_x = 8.0f;
+    const float gap_y = 8.0f;
     const float mouse_x = io.MousePos.x;
     const float mouse_y = io.MousePos.y;
 
@@ -1511,8 +1519,8 @@ void RenderBuffBar() {
         if (tbuf[0]) std::snprintf(label, sizeof(label), "%s %s", b.name.c_str(), tbuf);
         else std::snprintf(label, sizeof(label), "%s", b.name.c_str());
 
-        const ImVec2 ts = ImGui::CalcTextSize(label);
-        const float pw = std::max(54.0f, ts.x + 14.0f);
+        const ImVec2 ts = buff_font->CalcTextSizeA(font_sz, FLT_MAX, 0.0f, label);
+        const float pw = std::max(108.0f, ts.x + 28.0f);
 
         if (cx > 20.0f && cx + pw > 20.0f + max_w) {
             cx = 20.0f;
@@ -1550,21 +1558,28 @@ void RenderBuffBar() {
             if (b.element == 6 || b.element < 0) fill = IM_COL32(95, 110, 135, 220);
         }
 
-        dl->AddRectFilled(p0, p1, bg, 4.0f);
-        dl->AddRect(p0, p1, border, 4.0f, 0, 2.2f);
+        dl->AddRectFilled(p0, p1, bg, 6.0f);
+        dl->AddRect(p0, p1, border, 6.0f, 0, 3.5f);
+        const ImVec2 tpos(p0.x + (pw - ts.x) * 0.5f, p0.y + (pill_h - 8.0f - ts.y) * 0.5f);
         if (is_white_bg) {
-            dl->AddText(ImVec2(p0.x + 7.0f, p0.y + 3.0f), txt_col, label);
+            dl->AddText(buff_font, font_sz, tpos, txt_col, label);
         } else {
-            AddTextOutlined(dl, ImVec2(p0.x + 7.0f, p0.y + 3.0f), txt_col, label);
+            const ImU32 outline = IM_COL32(0, 0, 0, 235);
+            dl->AddText(buff_font, font_sz, ImVec2(tpos.x - 1.5f, tpos.y), outline, label);
+            dl->AddText(buff_font, font_sz, ImVec2(tpos.x + 1.5f, tpos.y), outline, label);
+            dl->AddText(buff_font, font_sz, ImVec2(tpos.x, tpos.y - 1.5f), outline, label);
+            dl->AddText(buff_font, font_sz, ImVec2(tpos.x, tpos.y + 1.5f), outline, label);
+            dl->AddText(buff_font, font_sz, ImVec2(tpos.x + 1.5f, tpos.y + 1.5f), outline, label);
+            dl->AddText(buff_font, font_sz, tpos, txt_col, label);
         }
 
         if (rem >= 0.0f && b.duration > 0.5f) {
             const float frac = std::max(0.0f, std::min(1.0f, rem / b.duration));
             const ImU32 track = is_white_bg ? IM_COL32(170, 180, 195, 200) : IM_COL32(10, 14, 22, 220);
-            dl->AddRectFilled(ImVec2(p0.x + 3.0f, p1.y - 4.0f), ImVec2(p1.x - 3.0f, p1.y - 2.0f), track, 1.0f);
+            dl->AddRectFilled(ImVec2(p0.x + 6.0f, p1.y - 8.0f), ImVec2(p1.x - 6.0f, p1.y - 3.0f), track, 2.0f);
             if (frac > 0.0f) {
-                dl->AddRectFilled(ImVec2(p0.x + 3.0f, p1.y - 4.0f),
-                                  ImVec2(p0.x + 3.0f + (pw - 6.0f) * frac, p1.y - 2.0f), fill, 1.0f);
+                dl->AddRectFilled(ImVec2(p0.x + 6.0f, p1.y - 8.0f),
+                                  ImVec2(p0.x + 6.0f + (pw - 12.0f) * frac, p1.y - 3.0f), fill, 2.0f);
             }
         }
 
