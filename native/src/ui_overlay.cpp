@@ -106,6 +106,8 @@ ImFont* g_macro_font = nullptr;
 std::atomic<int> g_party_font_idx{ 0 };
 std::atomic<uint32_t> g_marked_target_id{ 0 };
 bool g_autorun_active = false;
+double g_autorun_start_t = 0.0;
+bool g_autorun_stick_centered = false;
 int g_menu_cursor = 0;
 bool g_menu_scroll_to_cursor = false;
 int g_menu_open_frame = 0;
@@ -170,6 +172,8 @@ bool g_bar_open_this_frame = false;
 bool g_bar_dpad_active = false;
 float g_bar_left_x = 0.0f;
 float g_bar_bottom_y = 0.0f;
+float g_target_plate_right_x = 0.0f;
+float g_target_plate_bottom_y = 0.0f;
 float g_last_disp_w = 1280.0f;
 float g_last_disp_h = 720.0f;
 bool g_prev_event_pause = false;
@@ -931,9 +935,17 @@ void RenderTargetReticles() {
 }
 
 void RenderTargetPlate() {
-    if (!g_show_target_hud.load(std::memory_order_relaxed)) return;
+    if (!g_show_target_hud.load(std::memory_order_relaxed)) {
+        g_target_plate_right_x = 0.0f;
+        g_target_plate_bottom_y = 0.0f;
+        return;
+    }
     EntityInfo e{};
-    if (!GetLockedTarget(e)) return;
+    if (!GetLockedTarget(e)) {
+        g_target_plate_right_x = 0.0f;
+        g_target_plate_bottom_y = 0.0f;
+        return;
+    }
 
     const ImGuiIO& io = ImGui::GetIO();
     const float fallback_left = std::max(16.0f, io.DisplaySize.x - 16.0f - 1134.0f);
@@ -965,6 +977,12 @@ void RenderTargetPlate() {
 
     if (ImGui::Begin("##QuetzTargetPlate", nullptr, flags)) {
         PaintCurrentWindowBackdrop();
+        {
+            const ImVec2 twp = ImGui::GetWindowPos();
+            const ImVec2 tws = ImGui::GetWindowSize();
+            g_target_plate_right_x = twp.x + tws.x;
+            g_target_plate_bottom_y = twp.y + tws.y;
+        }
 
         ImFont* active_font = g_macro_font;
         if (active_font) {
@@ -1388,9 +1406,14 @@ void RenderTargetList() {
     if (!g_target_list_visible.load(std::memory_order_relaxed)) return;
 
     const ImGuiIO& io = ImGui::GetIO();
-    ImGui::SetNextWindowSize(ImVec2(280.0f, 340.0f), ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowPos(ImVec2(std::max(40.0f, io.DisplaySize.x - 300.0f), 115.0f),
-                            ImGuiCond_FirstUseEver);
+    const float list_w = 280.0f;
+    const float list_x = std::max(16.0f, io.DisplaySize.x - 16.0f - list_w);
+    float list_y = (g_bar_open_this_frame && g_bar_bottom_y > 40.0f) ? (g_bar_bottom_y + 10.0f) : 14.0f;
+    if (g_target_plate_bottom_y > 0.0f && g_target_plate_right_x > list_x - 8.0f) {
+        list_y = std::max(list_y, g_target_plate_bottom_y + 8.0f);
+    }
+    ImGui::SetNextWindowSize(ImVec2(list_w, 340.0f), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowPos(ImVec2(list_x, list_y), ImGuiCond_Always);
 
     bool open = true;
     uint32_t new_hovered = 0;
@@ -3058,12 +3081,43 @@ void UpdateInputFlags() {
     const WORD hold_dpad = g_dpad_repeat.Update(active_intercept, g_pad.raw.buttons, now_time);
     const WORD bar_dpad  = static_cast<WORD>(edge_dpad | hold_dpad);
 
-    if (g_autorun_active && (in_event || !active_intercept ||
-                             std::abs(g_pad.raw.thumb_lx) > 12000 ||
-                             std::abs(g_pad.raw.thumb_ly) > 12000)) {
-        g_autorun_active = false;
-        PushCommand("quetz autorun off");
+    if (g_autorun_active) {
+        const int mag = std::max(std::abs(static_cast<int>(g_pad.raw.thumb_lx)),
+                                 std::abs(static_cast<int>(g_pad.raw.thumb_ly)));
+        const bool stick_grace_done = (now_time - g_autorun_start_t) > 0.35;
+        if (stick_grace_done && mag < 8000) {
+            g_autorun_stick_centered = true;
+        }
+        const bool cancel_by_stick = stick_grace_done &&
+                                     ((g_autorun_stick_centered && mag > 16000) || g_pad.raw.thumb_ly < -18000);
+        if (in_event || !active_intercept || cancel_by_stick) {
+            g_autorun_active = false;
+            PushCommand("quetz autorun off");
+            if (cancel_by_stick) ShowToast("Autorun OFF", 1.2);
+        }
     }
+
+    auto trigger_lb = [&]() {
+        if (HasTarget()) {
+            if (g_autorun_active) {
+                g_autorun_active = false;
+                PushCommand("quetz autorun off");
+            }
+            const uint32_t tid = GetEffectiveTargetIdCopy();
+            PushCommand("quetz togglelock " + std::to_string(tid));
+        } else {
+            g_autorun_active = !g_autorun_active;
+            if (g_autorun_active) {
+                g_autorun_start_t = now_time;
+                g_autorun_stick_centered = false;
+                PushCommand("quetz autorun on");
+                ShowToast("Autorun ON", 1.4);
+            } else {
+                PushCommand("quetz autorun off");
+                ShowToast("Autorun OFF", 1.4);
+            }
+        }
+    };
 
     const bool qb_open = ui_quick_bar::IsOpen();
     if (active_intercept && ui_quick_bar::IsHoldMode() && !main_open && !menu_open && !pad_bar_held && !diag_or_picker) {
@@ -3106,21 +3160,14 @@ void UpdateInputFlags() {
             if (bar_dpad & kBtnDpadDown)  g_active_set = WrapIndex(g_active_set + 1, kNumSets);
             if (p & confirm_btn)          FireMacroSlot(pal, g_selected_slot[pal]);
             if (p & kBtnX)                CycleTargetFilter();
+            if (p & kBtnLeftShoulder)     trigger_lb();
             if ((p & kBtnRightShoulder) && !ui_quick_bar::IsHoldMode()) ui_quick_bar::ToggleOpen();
             if ((p & kBtnStart) || (p & kBtnY)) ui_main_menu::Toggle();
         } else if (!diag_or_picker) {
             if (p & kBtnRightShoulder) {
                 if (!ui_quick_bar::IsHoldMode()) ui_quick_bar::ToggleOpen();
             } else if (p & kBtnLeftShoulder) {
-                if (HasTarget()) {
-                    g_autorun_active = false;
-                    uint32_t tid = GetEffectiveTargetIdCopy();
-                    PushCommand("quetz togglelock " + std::to_string(tid));
-                } else {
-                    g_autorun_active = !g_autorun_active;
-                    PushCommand(g_autorun_active ? "quetz autorun on" : "quetz autorun off");
-                    ShowToast(g_autorun_active ? "Autorun ON" : "Autorun OFF", 1.4);
-                }
+                trigger_lb();
             } else {
                 if (p & kBtnDpadLeft)  CycleTarget(-1);
                 if (p & kBtnDpadRight) CycleTarget(1);

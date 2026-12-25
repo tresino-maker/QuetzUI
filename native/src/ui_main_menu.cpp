@@ -1604,7 +1604,7 @@ void RenderMacroPanel() {
     } else if (g_macro_focus_editor) {
         ImGui::TextDisabled("U/D: Select Field/Btn | A: Edit/Run | Y or B: Back to Slots");
     } else {
-        ImGui::TextDisabled("X: Switch Book | LB/RB: Set | U/D: Slot | L/R: CTRL/ALT | Y: Edit Fields | A: Fire | B: Back");
+        ImGui::TextDisabled("A: Edit Slot | X: Switch Book | LB/RB: Set | U/D: Slot | L/R: CTRL/ALT | B: Back");
     }
 }
 
@@ -2216,7 +2216,11 @@ void HandleGamepadInput(WORD pressed, WORD hold_dpad, WORD confirm_btn, WORD can
         if (up) g_macro_slot = WrapIndex(g_macro_slot - 1, ui_overlay::kNumSlots);
         if (dn) g_macro_slot = WrapIndex(g_macro_slot + 1, ui_overlay::kNumSlots);
         if (lt || rt) { g_macro_pal = 1 - g_macro_pal; g_loaded_pal = -1; }
-        if (pressed & confirm_btn) { ui_overlay::SetActiveSet(g_macro_set); ui_overlay::FireMacroSlot(g_macro_pal, g_macro_slot); }
+        if (pressed & confirm_btn) {
+            g_macro_focus_editor = true;
+            g_macro_ed_cursor = 0;
+            g_macro_request_kbd_focus = -1;
+        }
         if (pressed & kBtnX) {
             g_macro_focus_book = true;
             return;
@@ -2443,8 +2447,9 @@ void HandleGamepadInput(WORD pressed, WORD hold_dpad, WORD confirm_btn, WORD can
     }
 
     if (g_active_panel == Panel::QuickBar) {
-        ui_quick_bar::HandleEditorGamepad(pressed, hold_dpad, confirm_btn, cancel_btn);
-        if (pressed & cancel_btn) g_active_panel = Panel::None;
+        if (!ui_quick_bar::HandleEditorGamepad(pressed, hold_dpad, confirm_btn, cancel_btn)) {
+            g_active_panel = Panel::None;
+        }
         return;
     }
 

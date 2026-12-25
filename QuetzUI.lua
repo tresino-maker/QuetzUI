@@ -44,6 +44,8 @@ local last_target_id = 0
 local gs_active_mode = ''
 local gs_weapons_locked = false
 local kbd_blocked_by_quetz = false
+local autorun_enabled = false
+local autorun_angle = nil
 
 local function get_equipped_main_sub_names()
     local main_name, sub_name = '(none)', '(none)'
@@ -1744,12 +1746,16 @@ local function set_autorun(on)
     if not (windower.ffxi and windower.ffxi.run) then return end
     if on then
         local me = windower.ffxi.get_mob_by_target and windower.ffxi.get_mob_by_target('me') or nil
-        if me and type(me.facing) == 'number' then
-            windower.ffxi.run(me.facing)
+        autorun_angle = (me and type(me.facing) == 'number') and me.facing or nil
+        autorun_enabled = true
+        if autorun_angle then
+            windower.ffxi.run(autorun_angle)
         else
             windower.ffxi.run(true)
         end
     else
+        autorun_enabled = false
+        autorun_angle = nil
         windower.ffxi.run(false)
     end
 end
@@ -1868,6 +1874,7 @@ windower.register_event('load', function()
 end)
 
 windower.register_event('unload', function()
+    set_autorun(false)
     set_game_kbd_blocked(false)
     windower.send_command('keyboard_blockinput 0')
     if native_ready then
@@ -1906,6 +1913,7 @@ end)
 
 windower.register_event('zone change', function()
     if native_ready then
+        set_autorun(false)
         items_dirty = true
         buff_timers = nil
         recast_peaks = {}
@@ -2124,6 +2132,17 @@ windower.register_event('prerender', function()
 
     local typing = quetz.call('is_text_input_active') and true or false
     set_game_kbd_blocked(typing)
+
+    if autorun_enabled and windower.ffxi and windower.ffxi.run then
+        local pl = windower.ffxi.get_player()
+        if pl and pl.status == 4 then
+            set_autorun(false)
+        elseif autorun_angle then
+            windower.ffxi.run(autorun_angle)
+        else
+            windower.ffxi.run(true)
+        end
+    end
 
     local now = os.clock()
     if now - last_player_sync >= 0.1 then

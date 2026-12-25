@@ -91,7 +91,7 @@ void HandleCrossBarGamepad(WORD pressed, WORD raw_buttons, bool rb_held);
 void RenderCrossBar();
 
 void RenderEditorPanel();
-void HandleEditorGamepad(WORD pressed, WORD hold_dpad, WORD confirm_btn, WORD cancel_btn);
+bool HandleEditorGamepad(WORD pressed, WORD hold_dpad, WORD confirm_btn, WORD cancel_btn);
 bool IsEditorTextInputActive();
 void CancelEditorTextInput();
 

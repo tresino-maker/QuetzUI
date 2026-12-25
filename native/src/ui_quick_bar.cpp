@@ -116,6 +116,10 @@ int g_ed_step_idx = 0;
 int g_ed_rule_idx = 0;
 int g_ed_tpl_idx = 0;
 int g_ed_learned_idx = 0;
+bool g_ed_focus_right = false;
+int g_ed_row = 0;
+int g_ed_btn = 0;
+int g_req_kbd_focus = -1; // 0=Label, 1=Command, 2=CondParam, 3=RstRecast, 4=RstBuff
 int g_loaded_ver = -1;
 int g_loaded_set = -1;
 int g_loaded_slot = -1;
@@ -432,15 +436,37 @@ void SendSaveRule(int set_idx, int slot_idx, int rule_idx) {
     ui_overlay::PushCommand(cmd);
 }
 
-void RenderActionFields(bool is_step) {
+void RenderActionFields(bool is_step, int row_resolver, int row_pick, int row_label, int row_cmd, int row_adv) {
     bool any_active = false;
+    const ImVec4 kFoc(0.42f, 0.88f, 1.0f, 1.0f);
+    auto begin_foc = [&](int r) -> bool {
+        const bool f = (g_ed_focus_right && g_ed_row == r);
+        if (f) {
+            ImGui::PushStyleColor(ImGuiCol_Border, kFoc);
+            ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.16f, 0.34f, 0.54f, 0.94f));
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.0f);
+        }
+        return f;
+    };
+    auto end_foc = [&](bool f) {
+        if (f) { ImGui::PopStyleVar(); ImGui::PopStyleColor(2); }
+    };
+
+    bool f_res = begin_foc(row_resolver);
     ImGui::SetNextItemWidth(200.0f);
-    ImGui::Combo("Resolver", &g_buf_resolver, kResolverLabels, IM_ARRAYSIZE(kResolverLabels));
+    if (ImGui::Combo("Resolver", &g_buf_resolver, kResolverLabels, IM_ARRAYSIZE(kResolverLabels))) {
+        g_ed_focus_right = true; g_ed_row = row_resolver;
+    }
+    end_foc(f_res);
 
     if (g_buf_resolver == 1) { // smart_heal
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(145.0f);
-        ImGui::Combo("Target##HealTgt", &g_buf_rtgt, kResolverTargetLabels, IM_ARRAYSIZE(kResolverTargetLabels));
+        bool f_ht = begin_foc(row_pick);
+        ImGui::SetNextItemWidth(150.0f);
+        if (ImGui::Combo("Target##HealTgt", &g_buf_rtgt, kResolverTargetLabels, IM_ARRAYSIZE(kResolverTargetLabels))) {
+            g_ed_focus_right = true; g_ed_row = row_pick;
+        }
+        end_foc(f_ht);
     } else if (g_buf_resolver == 0) {
         // Quick learned-action picker that auto-fills fields!
         auto la = ui_overlay::GetLearnedActionsCopy();
@@ -454,6 +480,7 @@ void RenderActionFields(bool is_step) {
         if (!all.empty()) {
             g_ed_learned_idx = std::max(0, std::min(static_cast<int>(all.size()) - 1, g_ed_learned_idx));
             ImGui::SameLine();
+            bool f_pk = begin_foc(row_pick);
             ImGui::SetNextItemWidth(210.0f);
             const char* cur = all[g_ed_learned_idx].name.c_str();
             if (ImGui::BeginCombo("##PickLearned", cur)) {
@@ -472,26 +499,48 @@ void RenderActionFields(bool is_step) {
                 }
                 ImGui::EndCombo();
             }
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pick any learned spell/JA/WS/trust to auto-fill");
+            end_foc(f_pk);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Pick any learned spell/JA/WS/trust to auto-fill (L/R on pad)");
         }
 
+        bool f_lbl = begin_foc(row_label);
+        if (g_req_kbd_focus == 0) {
+            ImGui::SetKeyboardFocusHere();
+            g_req_kbd_focus = -1;
+        }
         ImGui::SetNextItemWidth(160.0f);
-        ImGui::InputText("Label##QBLbl", g_buf_label, sizeof(g_buf_label));
+        if (ImGui::InputText("Label##QBLbl", g_buf_label, sizeof(g_buf_label), ImGuiInputTextFlags_EnterReturnsTrue)) {
+            g_ed_row = row_cmd;
+        }
         any_active |= ImGui::IsItemActive();
+        if (ImGui::IsItemClicked()) { g_ed_focus_right = true; g_ed_row = row_label; }
+        end_foc(f_lbl);
+
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(240.0f);
+        ImGui::SetNextItemWidth(220.0f);
         ImGui::InputText("Action Name##QBAct", g_buf_action, sizeof(g_buf_action));
         any_active |= ImGui::IsItemActive();
 
+        bool f_cmd = begin_foc(row_cmd);
+        if (g_req_kbd_focus == 1) {
+            ImGui::SetKeyboardFocusHere();
+            g_req_kbd_focus = -1;
+        }
         ImGui::SetNextItemWidth(-1.0f);
-        ImGui::InputText("Command##QBCmd", g_buf_cmd, sizeof(g_buf_cmd));
+        if (ImGui::InputText("Command##QBCmd", g_buf_cmd, sizeof(g_buf_cmd), ImGuiInputTextFlags_EnterReturnsTrue)) {
+            g_ed_row = is_step ? row_adv : (row_cmd + 1);
+        }
         any_active |= ImGui::IsItemActive();
+        if (ImGui::IsItemClicked()) { g_ed_focus_right = true; g_ed_row = row_cmd; }
+        end_foc(f_cmd);
         ImGui::TextDisabled("Tokens: {t} target ID | {marked} marked ID | {lowest} lowest HP party ID");
     }
 
     if (is_step) {
+        bool f_adv = begin_foc(row_adv);
         ImGui::SetNextItemWidth(190.0f);
         ImGui::Combo("Advance Trigger", &g_buf_adv_on, kAdvanceLabels, IM_ARRAYSIZE(kAdvanceLabels));
+        end_foc(f_adv);
         ImGui::SameLine();
         ImGui::SetNextItemWidth(190.0f);
         ImGui::InputTextWithHint("##AdvParam", "Param (blank = Action)", g_buf_adv_param, sizeof(g_buf_adv_param));
@@ -499,6 +548,26 @@ void RenderActionFields(bool is_step) {
     }
 
     if (any_active) g_text_active.store(true, std::memory_order_release);
+}
+
+void ApplyLearnedByIndex(int idx) {
+    auto la = ui_overlay::GetLearnedActionsCopy();
+    std::vector<ui_overlay::ActionEntry> all;
+    all.reserve(la.spells.size() + la.job_abilities.size() + la.weapon_skills.size() + la.trusts.size());
+    for (const auto& e : la.job_abilities) all.push_back(e);
+    for (const auto& e : la.spells) all.push_back(e);
+    for (const auto& e : la.weapon_skills) all.push_back(e);
+    for (const auto& e : la.trusts) all.push_back(e);
+    if (all.empty()) return;
+    const int n = static_cast<int>(all.size());
+    idx %= n; if (idx < 0) idx += n;
+    g_ed_learned_idx = idx;
+    const auto& e = all[idx];
+    std::snprintf(g_buf_label, sizeof(g_buf_label), "%s", e.label.c_str());
+    std::snprintf(g_buf_action, sizeof(g_buf_action), "%s", e.name.c_str());
+    std::snprintf(g_buf_cmd, sizeof(g_buf_cmd), "%s", e.command.c_str());
+    g_buf_kind = KindToIdx(e.kind);
+    g_buf_elem = e.element;
 }
 
 } // namespace
@@ -694,8 +763,46 @@ void RenderEditorPanel() {
         ImGui::TextDisabled("No Mark");
     }
 
+    const ImVec4 kFocusBorder(0.42f, 0.88f, 1.0f, 1.0f);
+    const ImVec4 kIdleBorder(0.76f, 0.60f, 0.28f, 0.50f);
+
+    auto begin_rfoc = [&](int r) -> bool {
+        const bool f = (g_ed_focus_right && g_ed_row == r);
+        if (f) {
+            ImGui::PushStyleColor(ImGuiCol_Border, kFocusBorder);
+            ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.16f, 0.34f, 0.54f, 0.94f));
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.0f);
+        }
+        return f;
+    };
+    auto end_rfoc = [&](bool f) {
+        if (f) { ImGui::PopStyleVar(); ImGui::PopStyleColor(2); }
+    };
+    auto render_action_btn = [&](int btn_row, int bidx, const char* lbl, bool accent, auto on_click) {
+        if (bidx > 0) ImGui::SameLine();
+        const bool bf = (g_ed_focus_right && g_ed_row == btn_row && g_ed_btn == bidx);
+        if (accent) {
+            ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.44f, 0.30f, 0.95f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.24f, 0.56f, 0.38f, 1.0f));
+        }
+        if (bf) {
+            ImGui::PushStyleColor(ImGuiCol_Border, kFocusBorder);
+            ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.0f);
+        }
+        if (ImGui::SmallButton(lbl)) {
+            g_ed_focus_right = true;
+            g_ed_row = btn_row;
+            g_ed_btn = bidx;
+            on_click();
+        }
+        if (bf) { ImGui::PopStyleVar(); ImGui::PopStyleColor(); }
+        if (accent) ImGui::PopStyleColor(2);
+    };
+
+    bool f_tpl = begin_rfoc(1);
     ImGui::SetNextItemWidth(300.0f);
     ImGui::Combo("Template##QBTpl", &g_ed_tpl_idx, kTemplateLabels, IM_ARRAYSIZE(kTemplateLabels));
+    end_rfoc(f_tpl);
     ImGui::SameLine();
     if (ImGui::SmallButton("Apply Template")) {
         char cmd[128];
@@ -710,7 +817,9 @@ void RenderEditorPanel() {
     }
     ImGui::Separator();
 
-    // Left column: 8 slot buttons
+    // Left column: 8 slot buttons (Zone 0)
+    ImGui::PushStyleColor(ImGuiCol_Border, !g_ed_focus_right ? kFocusBorder : kIdleBorder);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, !g_ed_focus_right ? 2.0f : 1.0f);
     ImGui::BeginChild("##QBSlotList", ImVec2(215.0f, 385.0f), true);
     for (int i = 0; i < kNumSlots; ++i) {
         const auto& sl = st.sets[g_ed_set][i];
@@ -724,6 +833,7 @@ void RenderEditorPanel() {
             g_ed_slot = i;
             g_ed_step_idx = 0;
             g_ed_rule_idx = 0;
+            g_ed_focus_right = false;
         }
         ImGui::PopID();
     }
@@ -732,15 +842,22 @@ void RenderEditorPanel() {
     ImGui::SameLine();
     if (ImGui::SmallButton("Reload")) ui_overlay::PushCommand("quetz qb reload");
     ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
 
     ImGui::SameLine(0.0f, 10.0f);
 
-    // Right column: Slot editor
+    // Right column: Slot editor (Zone 1)
     auto& cur_sl = st.sets[g_ed_set][g_ed_slot];
+    ImGui::PushStyleColor(ImGuiCol_Border, g_ed_focus_right ? kFocusBorder : kIdleBorder);
+    ImGui::PushStyleVar(ImGuiStyleVar_ChildBorderSize, g_ed_focus_right ? 2.0f : 1.0f);
     ImGui::BeginChild("##QBSlotInspector", ImVec2(0.0f, 385.0f), true);
-    ImGui::TextColored(ImVec4(0.95f, 0.82f, 0.44f, 1.0f), "SLOT [%s]  —  Now: %s",
-                       kSlotNames[g_ed_slot], cur_sl.resolved.label.c_str());
+    ImGui::TextColored(g_ed_focus_right ? ImVec4(0.45f, 0.92f, 1.0f, 1.0f) : ImVec4(0.95f, 0.82f, 0.44f, 1.0f),
+                       "%sSLOT [%s]  —  Now: %s",
+                       g_ed_focus_right ? "> " : "", kSlotNames[g_ed_slot], cur_sl.resolved.label.c_str());
     ImGui::SameLine(0.0f, 12.0f);
+    bool f_mode = (g_ed_focus_right && g_ed_row == 0);
+    if (f_mode) { ImGui::PushStyleColor(ImGuiCol_Border, kFocusBorder); ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.0f); }
     auto mode_btn = [&](const char* lbl, const char* id) {
         const bool active = (cur_sl.mode == id);
         if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.50f, 0.56f, 1.0f));
@@ -748,6 +865,7 @@ void RenderEditorPanel() {
             char cmd[64];
             std::snprintf(cmd, sizeof(cmd), "quetz qb mode %d|%d|%s", g_ed_set + 1, g_ed_slot + 1, id);
             ui_overlay::PushCommand(cmd);
+            g_ed_focus_right = true; g_ed_row = 0;
         }
         if (active) ImGui::PopStyleColor();
     };
@@ -756,15 +874,21 @@ void RenderEditorPanel() {
     mode_btn("Sequence (DAG)", "sequence");
     ImGui::SameLine();
     mode_btn("Adaptive Rules", "adaptive");
+    if (f_mode) { ImGui::PopStyleVar(); ImGui::PopStyleColor(); }
     ImGui::Separator();
 
     if (cur_sl.mode == "static") {
-        RenderActionFields(false);
+        RenderActionFields(false, 2, 3, 4, 5, -1);
         ImGui::Spacing();
-        if (ImGui::Button("Save Static Slot")) SendSaveStatic(g_ed_set, g_ed_slot);
+        render_action_btn(6, 0, "Save Static Slot", true, [&]() { SendSaveStatic(g_ed_set, g_ed_slot); });
+        render_action_btn(6, 1, "Test Fire", false, [&]() { FireSlotInternal(g_ed_slot); });
     } else if (cur_sl.mode == "sequence") {
         const int n_steps = static_cast<int>(cur_sl.steps.size());
-        ImGui::Text("Steps (%d/10)  [Active: #%d]", n_steps, cur_sl.active_step);
+        bool f_stp = (g_ed_focus_right && g_ed_row == 2);
+        if (f_stp) ImGui::TextColored(kFocusBorder, "> Steps (%d/10)  [Editing: #%d  Active: #%d] <L/R>",
+                                      n_steps, n_steps > 0 ? g_ed_step_idx + 1 : 0, cur_sl.active_step);
+        else ImGui::Text("Steps (%d/10)  [Editing: #%d  Active: #%d]",
+                         n_steps, n_steps > 0 ? g_ed_step_idx + 1 : 0, cur_sl.active_step);
         ImGui::SameLine();
         if (ImGui::SmallButton("+ Add") && n_steps < 10) {
             char cmd[64];
@@ -779,7 +903,7 @@ void RenderEditorPanel() {
         }
 
         if (n_steps > 0) {
-            ImGui::BeginChild("##QBStepList", ImVec2(0.0f, 84.0f), true);
+            ImGui::BeginChild("##QBStepList", ImVec2(0.0f, 78.0f), true);
             for (int i = 0; i < n_steps; ++i) {
                 const auto& stp = cur_sl.steps[i];
                 const bool is_sel = (i == g_ed_step_idx);
@@ -810,34 +934,59 @@ void RenderEditorPanel() {
             }
             ImGui::EndChild();
 
-            RenderActionFields(true);
-            if (ImGui::Button("Save Step")) SendSaveStep(g_ed_set, g_ed_slot, g_ed_step_idx);
+            RenderActionFields(true, 3, 4, 5, 6, 7);
         }
 
         ImGui::Separator();
-        ImGui::TextColored(ImVec4(0.75f, 0.88f, 1.0f, 1.0f), "Sequence Reset Conditions");
+        bool f_to = begin_rfoc(8);
         ImGui::SetNextItemWidth(100.0f);
         ImGui::InputInt("Timeout(s)", &g_buf_rst_timeout);
         if (g_buf_rst_timeout < 0) g_buf_rst_timeout = 0;
+        end_rfoc(f_to);
         ImGui::SameLine();
         ImGui::Checkbox("On Target Change", &g_buf_rst_tgt_chg);
         ImGui::SameLine();
         ImGui::Checkbox("On Complete", &g_buf_rst_complete);
 
         bool rst_txt = false;
+        bool f_rr = begin_rfoc(9);
+        if (g_req_kbd_focus == 3) { ImGui::SetKeyboardFocusHere(); g_req_kbd_focus = -1; }
         ImGui::SetNextItemWidth(185.0f);
         ImGui::InputText("Recast Ready##RstRec", g_buf_rst_recast, sizeof(g_buf_rst_recast));
         rst_txt |= ImGui::IsItemActive();
+        end_rfoc(f_rr);
         ImGui::SameLine();
         ImGui::SetNextItemWidth(185.0f);
         ImGui::InputText("Buff Lost##RstBuff", g_buf_rst_buff, sizeof(g_buf_rst_buff));
         rst_txt |= ImGui::IsItemActive();
         if (rst_txt) g_text_active.store(true, std::memory_order_release);
 
-        if (ImGui::Button("Save Reset Rules")) SendSaveReset(g_ed_set, g_ed_slot);
+        render_action_btn(10, 0, "Save Step", true, [&]() { if (n_steps > 0) SendSaveStep(g_ed_set, g_ed_slot, g_ed_step_idx); });
+        render_action_btn(10, 1, "Save Reset", false, [&]() { SendSaveReset(g_ed_set, g_ed_slot); });
+        render_action_btn(10, 2, "+ Add Step", false, [&]() {
+            if (n_steps < 10) {
+                char cmd[64]; std::snprintf(cmd, sizeof(cmd), "quetz qb addstep %d|%d", g_ed_set + 1, g_ed_slot + 1);
+                ui_overlay::PushCommand(cmd);
+            }
+        });
+        render_action_btn(10, 3, "Del Step", false, [&]() {
+            if (n_steps > 0) {
+                char cmd[64]; std::snprintf(cmd, sizeof(cmd), "quetz qb delstep %d|%d|%d", g_ed_set + 1, g_ed_slot + 1, g_ed_step_idx + 1);
+                ui_overlay::PushCommand(cmd);
+            }
+        });
+        render_action_btn(10, 4, "Reset Seq", false, [&]() {
+            char cmd[64]; std::snprintf(cmd, sizeof(cmd), "quetz qb resetseq %d|%d", g_ed_set + 1, g_ed_slot + 1);
+            ui_overlay::PushCommand(cmd);
+        });
+        render_action_btn(10, 5, "Test Fire", false, [&]() { FireSlotInternal(g_ed_slot); });
     } else { // adaptive
         const int n_rules = static_cast<int>(cur_sl.rules.size());
-        ImGui::Text("Priority Rules (%d/10)  [Matched: #%d]", n_rules, cur_sl.active_rule);
+        bool f_ru = (g_ed_focus_right && g_ed_row == 2);
+        if (f_ru) ImGui::TextColored(kFocusBorder, "> Priority Rules (%d/10)  [Editing: #%d  Matched: #%d] <L/R>",
+                                     n_rules, n_rules > 0 ? g_ed_rule_idx + 1 : 0, cur_sl.active_rule);
+        else ImGui::Text("Priority Rules (%d/10)  [Editing: #%d  Matched: #%d]",
+                         n_rules, n_rules > 0 ? g_ed_rule_idx + 1 : 0, cur_sl.active_rule);
         ImGui::SameLine();
         if (ImGui::SmallButton("+ Add Rule") && n_rules < 10) {
             char cmd[64];
@@ -846,7 +995,7 @@ void RenderEditorPanel() {
         }
 
         if (n_rules > 0) {
-            ImGui::BeginChild("##QBRuleList", ImVec2(0.0f, 108.0f), true);
+            ImGui::BeginChild("##QBRuleList", ImVec2(0.0f, 96.0f), true);
             for (int i = 0; i < n_rules; ++i) {
                 const auto& ru = cur_sl.rules[i];
                 const bool is_sel = (i == g_ed_rule_idx);
@@ -877,54 +1026,241 @@ void RenderEditorPanel() {
             }
             ImGui::EndChild();
 
+            bool f_cond = begin_rfoc(3);
             ImGui::SetNextItemWidth(220.0f);
             ImGui::Combo("Condition##QBCond", &g_buf_cond, kConditionLabels, IM_ARRAYSIZE(kConditionLabels));
+            end_rfoc(f_cond);
             ImGui::SameLine();
+            bool f_cp = begin_rfoc(4);
+            if (g_req_kbd_focus == 2) { ImGui::SetKeyboardFocusHere(); g_req_kbd_focus = -1; }
             ImGui::SetNextItemWidth(140.0f);
             ImGui::InputTextWithHint("##CondParam", "HP% / Name", g_buf_cond_param, sizeof(g_buf_cond_param));
             if (ImGui::IsItemActive()) g_text_active.store(true, std::memory_order_release);
+            end_rfoc(f_cp);
             ImGui::SameLine();
+            bool f_rq = begin_rfoc(5);
             ImGui::Checkbox("Ready", &g_buf_req_ready);
+            end_rfoc(f_rq);
 
-            RenderActionFields(false);
-            if (ImGui::Button("Save Rule")) SendSaveRule(g_ed_set, g_ed_slot, g_ed_rule_idx);
+            RenderActionFields(false, 6, 7, 8, 9, -1);
         }
+
+        render_action_btn(10, 0, "Save Rule", true, [&]() { if (n_rules > 0) SendSaveRule(g_ed_set, g_ed_slot, g_ed_rule_idx); });
+        render_action_btn(10, 1, "+ Add Rule", false, [&]() {
+            if (n_rules < 10) {
+                char cmd[64]; std::snprintf(cmd, sizeof(cmd), "quetz qb addrule %d|%d", g_ed_set + 1, g_ed_slot + 1);
+                ui_overlay::PushCommand(cmd);
+            }
+        });
+        render_action_btn(10, 2, "Del Rule", false, [&]() {
+            if (n_rules > 0) {
+                char cmd[64]; std::snprintf(cmd, sizeof(cmd), "quetz qb delrule %d|%d|%d", g_ed_set + 1, g_ed_slot + 1, g_ed_rule_idx + 1);
+                ui_overlay::PushCommand(cmd);
+            }
+        });
+        render_action_btn(10, 3, "Test Fire", false, [&]() { FireSlotInternal(g_ed_slot); });
     }
 
     ImGui::EndChild();
-    ImGui::TextDisabled("D-Pad U/D: Select Slot | LB/RB: Set | Y: Open Cross-Bar | A: Fire | B: Back");
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    if (g_ed_focus_right) {
+        ImGui::TextDisabled("U/D: Field | L/R: Change Value / Button | A: Edit / Apply / Save | B: Back to Slots");
+    } else {
+        ImGui::TextDisabled("U/D: Select Slot | A: Edit Slot | LB/RB: Set | X: Hold RB | Y: Open Cross-Bar | B: Back");
+    }
 }
 
-void HandleEditorGamepad(WORD pressed, WORD hold_dpad, WORD confirm_btn, WORD cancel_btn) {
-    (void)cancel_btn;
+bool HandleEditorGamepad(WORD pressed, WORD hold_dpad, WORD confirm_btn, WORD cancel_btn) {
     const bool up = ((pressed | hold_dpad) & kBtnDpadUp) != 0;
     const bool dn = ((pressed | hold_dpad) & kBtnDpadDown) != 0;
+    const bool lt = ((pressed | hold_dpad) & kBtnDpadLeft) != 0;
+    const bool rt = ((pressed | hold_dpad) & kBtnDpadRight) != 0;
 
-    if (up) g_ed_slot = (g_ed_slot + kNumSlots - 1) % kNumSlots;
-    if (dn) g_ed_slot = (g_ed_slot + 1) % kNumSlots;
     if (pressed & kBtnLeftShoulder) {
         g_ed_set = (g_ed_set + kNumSets - 1) % kNumSets;
         ui_overlay::PushCommand("quetz qb setset " + std::to_string(g_ed_set + 1));
+        return true;
     }
     if (pressed & kBtnRightShoulder) {
         g_ed_set = (g_ed_set + 1) % kNumSets;
         ui_overlay::PushCommand("quetz qb setset " + std::to_string(g_ed_set + 1));
+        return true;
     }
-    if (pressed & kBtnY) {
-        ui_main_menu::Close();
-        SetOpen(true);
+
+    if (!g_ed_focus_right) {
+        if (up) { g_ed_slot = (g_ed_slot + kNumSlots - 1) % kNumSlots; g_ed_step_idx = 0; g_ed_rule_idx = 0; }
+        if (dn) { g_ed_slot = (g_ed_slot + 1) % kNumSlots; g_ed_step_idx = 0; g_ed_rule_idx = 0; }
+        if (pressed & confirm_btn) {
+            g_ed_focus_right = true;
+            g_ed_row = 0;
+            g_ed_btn = 0;
+            return true;
+        }
+        if (pressed & kBtnX) {
+            const bool next_hm = !IsHoldMode();
+            ui_overlay::PushCommand(next_hm ? "quetz qb holdmode 1" : "quetz qb holdmode 0");
+            return true;
+        }
+        if (pressed & kBtnY) {
+            ui_main_menu::Close();
+            SetOpen(true);
+            return true;
+        }
+        if (pressed & cancel_btn) {
+            return false; // exit Panel::QuickBar back to Main Menu drawer
+        }
+        return true;
     }
-    if (pressed & confirm_btn) {
-        FireSlotInternal(g_ed_slot);
+
+    // Zone 1: Right-hand slot inspector
+    QuickBarState st;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        st = g_state;
     }
+    const auto& sl = st.sets[g_ed_set][g_ed_slot];
+    const int n_steps = static_cast<int>(sl.steps.size());
+    const int n_rules = static_cast<int>(sl.rules.size());
+    const int max_row = (sl.mode == "static") ? 6 : 10;
+
+    auto wrap = [](int v, int n) -> int {
+        if (n <= 0) return 0;
+        v %= n;
+        if (v < 0) v += n;
+        return v;
+    };
+    auto cycle_mode = [&](int delta) {
+        static const char* kModes[3] = { "static", "sequence", "adaptive" };
+        int cur = (sl.mode == "sequence") ? 1 : ((sl.mode == "adaptive") ? 2 : 0);
+        int nxt = wrap(cur + delta, 3);
+        char cmd[64];
+        std::snprintf(cmd, sizeof(cmd), "quetz qb mode %d|%d|%s", g_ed_set + 1, g_ed_slot + 1, kModes[nxt]);
+        ui_overlay::PushCommand(cmd);
+    };
+
+    if (up) g_ed_row = wrap(g_ed_row - 1, max_row + 1);
+    if (dn) g_ed_row = wrap(g_ed_row + 1, max_row + 1);
+
+    if (pressed & cancel_btn) {
+        if (IsEditorTextInputActive()) {
+            CancelEditorTextInput();
+        } else {
+            g_ed_focus_right = false;
+        }
+        return true;
+    }
+
+    const int delta = rt ? 1 : (lt ? -1 : 0);
+    if (g_ed_row == 0) {
+        if (delta != 0) cycle_mode(delta);
+        else if (pressed & confirm_btn) cycle_mode(1);
+    } else if (g_ed_row == 1) {
+        if (delta != 0) g_ed_tpl_idx = wrap(g_ed_tpl_idx + delta, IM_ARRAYSIZE(kTemplates));
+        if (pressed & confirm_btn) {
+            char cmd[128];
+            std::snprintf(cmd, sizeof(cmd), "quetz qb template %d|%d|%s",
+                          g_ed_set + 1, g_ed_slot + 1, kTemplates[g_ed_tpl_idx]);
+            ui_overlay::PushCommand(cmd);
+        }
+    } else if (sl.mode == "static") {
+        if (g_ed_row == 2 && delta != 0) g_buf_resolver = wrap(g_buf_resolver + delta, IM_ARRAYSIZE(kResolvers));
+        else if (g_ed_row == 3 && delta != 0) {
+            if (g_buf_resolver == 1) g_buf_rtgt = wrap(g_buf_rtgt + delta, IM_ARRAYSIZE(kResolverTargets));
+            else if (g_buf_resolver == 0) ApplyLearnedByIndex(g_ed_learned_idx + delta);
+        } else if (g_ed_row == 4 && (pressed & confirm_btn)) g_req_kbd_focus = 0;
+        else if (g_ed_row == 5 && (pressed & confirm_btn)) g_req_kbd_focus = 1;
+        else if (g_ed_row == 6) {
+            if (delta != 0) g_ed_btn = wrap(g_ed_btn + delta, 2);
+            if (pressed & confirm_btn) {
+                if (g_ed_btn == 0) SendSaveStatic(g_ed_set, g_ed_slot);
+                else FireSlotInternal(g_ed_slot);
+            }
+        }
+    } else if (sl.mode == "sequence") {
+        if (g_ed_row == 2) {
+            if (delta != 0 && n_steps > 0) g_ed_step_idx = wrap(g_ed_step_idx + delta, n_steps);
+            if ((pressed & confirm_btn) && n_steps == 0) {
+                char cmd[64]; std::snprintf(cmd, sizeof(cmd), "quetz qb addstep %d|%d", g_ed_set + 1, g_ed_slot + 1);
+                ui_overlay::PushCommand(cmd);
+            }
+        } else if (g_ed_row == 3 && delta != 0) g_buf_resolver = wrap(g_buf_resolver + delta, IM_ARRAYSIZE(kResolvers));
+        else if (g_ed_row == 4 && delta != 0) {
+            if (g_buf_resolver == 1) g_buf_rtgt = wrap(g_buf_rtgt + delta, IM_ARRAYSIZE(kResolverTargets));
+            else if (g_buf_resolver == 0) ApplyLearnedByIndex(g_ed_learned_idx + delta);
+        } else if (g_ed_row == 5 && (pressed & confirm_btn)) g_req_kbd_focus = 0;
+        else if (g_ed_row == 6 && (pressed & confirm_btn)) g_req_kbd_focus = 1;
+        else if (g_ed_row == 7 && delta != 0) g_buf_adv_on = wrap(g_buf_adv_on + delta, IM_ARRAYSIZE(kAdvanceOns));
+        else if (g_ed_row == 8 && delta != 0) {
+            static constexpr int kTimeouts[] = { 0, 5, 8, 12, 20, 30 };
+            int ci = 3;
+            for (int i = 0; i < 6; ++i) if (kTimeouts[i] == g_buf_rst_timeout) ci = i;
+            g_buf_rst_timeout = kTimeouts[wrap(ci + delta, 6)];
+        } else if (g_ed_row == 9 && (pressed & confirm_btn)) g_req_kbd_focus = 3;
+        else if (g_ed_row == 10) {
+            if (delta != 0) g_ed_btn = wrap(g_ed_btn + delta, 6);
+            if (pressed & confirm_btn) {
+                switch (g_ed_btn) {
+                    case 0: if (n_steps > 0) SendSaveStep(g_ed_set, g_ed_slot, g_ed_step_idx); break;
+                    case 1: SendSaveReset(g_ed_set, g_ed_slot); break;
+                    case 2: if (n_steps < 10) { char cmd[64]; std::snprintf(cmd, sizeof(cmd), "quetz qb addstep %d|%d", g_ed_set + 1, g_ed_slot + 1); ui_overlay::PushCommand(cmd); } break;
+                    case 3: if (n_steps > 0) { char cmd[64]; std::snprintf(cmd, sizeof(cmd), "quetz qb delstep %d|%d|%d", g_ed_set + 1, g_ed_slot + 1, g_ed_step_idx + 1); ui_overlay::PushCommand(cmd); } break;
+                    case 4: { char cmd[64]; std::snprintf(cmd, sizeof(cmd), "quetz qb resetseq %d|%d", g_ed_set + 1, g_ed_slot + 1); ui_overlay::PushCommand(cmd); break; }
+                    case 5: FireSlotInternal(g_ed_slot); break;
+                }
+            }
+        }
+    } else { // adaptive
+        if (g_ed_row == 2) {
+            if (delta != 0 && n_rules > 0) g_ed_rule_idx = wrap(g_ed_rule_idx + delta, n_rules);
+            if ((pressed & confirm_btn) && n_rules == 0) {
+                char cmd[64]; std::snprintf(cmd, sizeof(cmd), "quetz qb addrule %d|%d", g_ed_set + 1, g_ed_slot + 1);
+                ui_overlay::PushCommand(cmd);
+            }
+        } else if (g_ed_row == 3 && delta != 0) g_buf_cond = wrap(g_buf_cond + delta, IM_ARRAYSIZE(kConditions));
+        else if (g_ed_row == 4) {
+            if (pressed & confirm_btn) g_req_kbd_focus = 2;
+            else if (delta != 0) {
+                const std::string c = kConditions[g_buf_cond];
+                if (c == "party_hp_below" || c == "marked_hp_below") {
+                    static constexpr const char* kHp[] = { "50", "65", "75", "80", "85", "90", "92", "95" };
+                    int ci = 5; for (int i = 0; i < 8; ++i) if (std::strcmp(g_buf_cond_param, kHp[i]) == 0) ci = i;
+                    std::snprintf(g_buf_cond_param, sizeof(g_buf_cond_param), "%s", kHp[wrap(ci + delta, 8)]);
+                } else if (c == "tp_at_least") {
+                    static constexpr const char* kTp[] = { "1000", "1500", "2000", "3000" };
+                    int ci = 0; for (int i = 0; i < 4; ++i) if (std::strcmp(g_buf_cond_param, kTp[i]) == 0) ci = i;
+                    std::snprintf(g_buf_cond_param, sizeof(g_buf_cond_param), "%s", kTp[wrap(ci + delta, 4)]);
+                }
+            }
+        } else if (g_ed_row == 5 && (delta != 0 || (pressed & confirm_btn))) g_buf_req_ready = !g_buf_req_ready;
+        else if (g_ed_row == 6 && delta != 0) g_buf_resolver = wrap(g_buf_resolver + delta, IM_ARRAYSIZE(kResolvers));
+        else if (g_ed_row == 7 && delta != 0) {
+            if (g_buf_resolver == 1) g_buf_rtgt = wrap(g_buf_rtgt + delta, IM_ARRAYSIZE(kResolverTargets));
+            else if (g_buf_resolver == 0) ApplyLearnedByIndex(g_ed_learned_idx + delta);
+        } else if (g_ed_row == 8 && (pressed & confirm_btn)) g_req_kbd_focus = 0;
+        else if (g_ed_row == 9 && (pressed & confirm_btn)) g_req_kbd_focus = 1;
+        else if (g_ed_row == 10) {
+            if (delta != 0) g_ed_btn = wrap(g_ed_btn + delta, 4);
+            if (pressed & confirm_btn) {
+                switch (g_ed_btn) {
+                    case 0: if (n_rules > 0) SendSaveRule(g_ed_set, g_ed_slot, g_ed_rule_idx); break;
+                    case 1: if (n_rules < 10) { char cmd[64]; std::snprintf(cmd, sizeof(cmd), "quetz qb addrule %d|%d", g_ed_set + 1, g_ed_slot + 1); ui_overlay::PushCommand(cmd); } break;
+                    case 2: if (n_rules > 0) { char cmd[64]; std::snprintf(cmd, sizeof(cmd), "quetz qb delrule %d|%d|%d", g_ed_set + 1, g_ed_slot + 1, g_ed_rule_idx + 1); ui_overlay::PushCommand(cmd); } break;
+                    case 3: FireSlotInternal(g_ed_slot); break;
+                }
+            }
+        }
+    }
+    return true;
 }
 
 bool IsEditorTextInputActive() {
-    return g_text_active.load(std::memory_order_acquire);
+    return g_text_active.load(std::memory_order_acquire) || (g_req_kbd_focus >= 0);
 }
 
 void CancelEditorTextInput() {
     g_cancel_text.store(true, std::memory_order_release);
+    g_req_kbd_focus = -1;
 }
 
 } // namespace ui_quick_bar
